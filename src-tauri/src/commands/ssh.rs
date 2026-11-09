@@ -1070,11 +1070,12 @@ VOTEX_JSON_REPORT_END
 
     #[test]
     fn test_known_hosts_save_and_load() {
-        let host = "test-host.votex.internal";
+        let now_ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let host = format!("test-host-{}.votex.internal", now_ns);
         let port = 2222;
         let fp = "SHA256:FakeTestFingerprint1234567890abcdef";
 
-        save_known_host(host, port, fp);
+        save_known_host(&host, port, fp);
         let loaded = load_known_hosts();
         let key = format!("{}:{}", host, port);
         assert_eq!(loaded.get(&key), Some(&fp.to_string()));
@@ -1082,15 +1083,16 @@ VOTEX_JSON_REPORT_END
 
     #[test]
     fn test_known_hosts_update_fingerprint() {
-        let host = "reinstalled-vps.votex.internal";
+        let now_ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let host = format!("reinstalled-vps-{}.votex.internal", now_ns);
         let port = 22;
         let old_fp = "SHA256:OldFingerprint1111111111111111111";
         let new_fp = "SHA256:NewFingerprint2222222222222222222";
 
-        save_known_host(host, port, old_fp);
+        save_known_host(&host, port, old_fp);
         assert_eq!(load_known_hosts().get(&format!("{}:{}", host, port)), Some(&old_fp.to_string()));
 
-        save_known_host(host, port, new_fp);
+        save_known_host(&host, port, new_fp);
         assert_eq!(load_known_hosts().get(&format!("{}:{}", host, port)), Some(&new_fp.to_string()));
     }
 

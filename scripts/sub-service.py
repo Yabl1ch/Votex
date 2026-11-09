@@ -1015,12 +1015,11 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain; charset=utf-8")
                 self.send_header("Profile-Title", "Votex")
-                self.send_header("Profile-Update-Interval", "24")
                 self.send_header("Profile-Test-Url", "http://cp.cloudflare.com/generate_204")
                 self.send_header("Profile-Web-Page-Url", "https://github.com/Yabl1ch/Votex")
                 self.send_header(
                     "Subscription-Userinfo",
-                    "upload=0; download=0; total=1073741824000; expire=0",
+                    "upload=0; download=0; total=0; expire=0",
                 )
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.send_header("Access-Control-Expose-Headers", "*")
@@ -1037,12 +1036,11 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Profile-Title", "Votex")
-                self.send_header("Profile-Update-Interval", "24")
                 self.send_header("Profile-Test-Url", "http://cp.cloudflare.com/generate_204")
                 self.send_header("Profile-Web-Page-Url", "https://github.com/Yabl1ch/Votex")
                 self.send_header(
                     "Subscription-Userinfo",
-                    "upload=0; download=0; total=1073741824000; expire=0",
+                    "upload=0; download=0; total=0; expire=0",
                 )
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.send_header("Access-Control-Expose-Headers", "*")

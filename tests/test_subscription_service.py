@@ -235,10 +235,11 @@ class TestSubscriptionHttpServer(unittest.TestCase):
         with urllib.request.urlopen(req) as resp:
             self.assertEqual(resp.status, 200)
             self.assertEqual(resp.headers.get("Profile-Title"), "Votex")
-            self.assertEqual(resp.headers.get("Profile-Update-Interval"), "24")
+            self.assertIsNone(resp.headers.get("Profile-Update-Interval"))
             self.assertEqual(resp.headers.get("Profile-Test-Url"), "http://cp.cloudflare.com/generate_204")
             self.assertEqual(resp.headers.get("Profile-Web-Page-Url"), "https://github.com/Yabl1ch/Votex")
             self.assertIn("upload=0;", resp.headers.get("Subscription-Userinfo"))
+            self.assertIn("total=0;", resp.headers.get("Subscription-Userinfo"))
             body = resp.read().decode("utf-8")
             decoded = base64.b64decode(body.encode("utf-8")).decode("utf-8")
             self.assertIn("vless://", decoded)
