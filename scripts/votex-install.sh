@@ -141,25 +141,60 @@ esac
 log_info "Архитектура процессора: ${ARCH} (Xray: ${XRAY_ARCH}, Hysteria: ${HYSTERIA_ARCH})"
 
 # External IPv4 resolution with resilient fallbacks
-SERVER_IP=$(curl -s4 --max-time 4 https://api.ipify.org 2>/dev/null || \
-            curl -s4 --max-time 4 https://icanhazip.com 2>/dev/null || \
-            curl -s4 --max-time 4 https://ifconfig.me 2>/dev/null || \
-            curl -s4 --max-time 4 https://checkip.amazonaws.com 2>/dev/null || \
-            wget -qO- --timeout=4 http://api.ipify.org 2>/dev/null || \
-            ip route get 1.1.1.1 2>/dev/null | awk '{print $7}' | tr -d '[:space:]' || \
-            echo "127.0.0.1")
-SERVER_IP=$(echo "${SERVER_IP}" | tr -d '[:space:]')
+RAW_IP=$(curl -s4 --max-time 4 https://api.ipify.org 2>/dev/null || \
+         curl -s4 --max-time 4 https://icanhazip.com 2>/dev/null || \
+         curl -s4 --max-time 4 https://ifconfig.me 2>/dev/null || \
+         curl -s4 --max-time 4 https://checkip.amazonaws.com 2>/dev/null || \
+         wget -qO- --timeout=4 http://api.ipify.org 2>/dev/null || \
+         echo "")
+RAW_IP=$(echo "${RAW_IP}" | tr -d '[:space:]')
+if [[ "${RAW_IP}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+    SERVER_IP="${RAW_IP}"
+else
+    SERVER_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' | tr -d '[:space:]' || true)
+    if [[ ! "${SERVER_IP}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+        SERVER_IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n1 || echo "127.0.0.1")
+    fi
+fi
 log_info "Определен внешний IPv4 сервера: ${SERVER_IP}"
 
-# 1.1. Swap Memory Protection (2GB Swap for low-RAM VPS against OOM-Killer)
-if [[ $(swapon --show | wc -l) -le 1 ]]; then
-    log_info "Создание 2GB файла подкачки (Swap) для защиты от OOM-Killer..."
-    fallocate -l 2G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048
-    chmod 600 /swapfile
-    mkswap /swapfile >/dev/null 2>&1
-    swapon /swapfile >/dev/null 2>&1
-    if ! grep -q "/swapfile" /etc/fstab; then
-        echo "/swapfile none swap sw 0 0" >> /etc/fstab
+# 1.1. Swap Memory Protection (Non-fatal best-effort Swap for low-RAM VPS against OOM-Killer)
+if [[ $(swapon --show 2>/dev/null | wc -l || echo 0) -le 1 ]]; then
+    FREE_DISK_MB=$(df -Pm / 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)
+    SWAP_SIZE_G=""
+    SWAP_COUNT=0
+    if [[ "${FREE_DISK_MB:-0}" -ge 4500 ]]; then
+        SWAP_SIZE_G="2G"
+        SWAP_COUNT=2048
+    elif [[ "${FREE_DISK_MB:-0}" -ge 2500 ]]; then
+        SWAP_SIZE_G="1G"
+        SWAP_COUNT=1024
+    fi
+
+    if [[ -n "${SWAP_SIZE_G}" ]]; then
+        log_info "Создание ${SWAP_SIZE_G} файла подкачки (Swap) для защиты от OOM-Killer..."
+        SWAP_ALLOC_OK=0
+        if [[ "${SWAP_SIZE_G}" == "2G" ]]; then
+            if fallocate -l 2G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048 >/dev/null 2>&1; then
+                SWAP_ALLOC_OK=1
+            fi
+        else
+            if fallocate -l 1G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=1024 >/dev/null 2>&1; then
+                SWAP_ALLOC_OK=1
+            fi
+        fi
+
+        if [[ "${SWAP_ALLOC_OK}" -eq 1 ]] && chmod 600 /swapfile && mkswap /swapfile >/dev/null 2>&1 && swapon /swapfile >/dev/null 2>&1; then
+            if ! grep -q "/swapfile" /etc/fstab 2>/dev/null; then
+                echo "/swapfile none swap sw 0 0" >> /etc/fstab || true
+            fi
+            log_info "Swap-файл успешно активирован (${SWAP_SIZE_G})"
+        else
+            log_warn "Swap недоступен в текущей среде виртуализации (продолжаем без Swap)..."
+            rm -f /swapfile 2>/dev/null || true
+        fi
+    else
+        log_warn "Недостаточно свободного места на диске (${FREE_DISK_MB}MB) для Swap — шаг пропущен."
     fi
 fi
 
@@ -181,10 +216,10 @@ done
 log_info "Синхронизация списков репозиториев apt..."
 apt-get update -y > /dev/null 2>&1 || true
 
-log_info "Установка базовых пакетов (curl, wget, jq, ufw, fail2ban, openssl, python3, psmisc)..."
+log_info "Установка базовых пакетов (curl, wget, jq, ufw, fail2ban, iptables, openssl, python3, psmisc)..."
 apt-get install -y --no-install-recommends \
-    curl wget jq ufw fail2ban openssl uuid-runtime tar unzip python3 ca-certificates iproute2 psmisc > /dev/null 2>&1 || \
-    apt-get install -y curl wget openssl python3 ca-certificates psmisc > /dev/null 2>&1 || true
+    curl wget jq ufw fail2ban iptables openssl uuid-runtime tar unzip python3 ca-certificates iproute2 psmisc > /dev/null 2>&1 || \
+    apt-get install -y curl wget iptables openssl python3 ca-certificates psmisc > /dev/null 2>&1 || true
 
 log_info "Используемый порт администрирования SSH: ${SSH_PORT}"
 
@@ -341,7 +376,7 @@ log_step "==> Шаг 4/6: Установка VPN-движков Xray-core и Hys
 
 # 4.1. Install Xray-core
 mkdir -p /usr/local/bin /usr/local/etc/xray /usr/local/share/xray
-bash -c "$(curl -L https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install > /dev/null 2>&1 || {
+bash -c "$(curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install > /dev/null 2>&1 || {
     log_warn "Официальный скрипт Xray не сработал, скачиваем бинарник напрямую с GitHub..."
     XRAY_URL="https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-${XRAY_ARCH}.zip"
     wget -qO /tmp/xray.zip "${XRAY_URL}"
@@ -399,18 +434,23 @@ curl -fsSL https://get.hy2.sh/ | bash > /dev/null 2>&1 || {
 # 5. Configuration Generation and Key Generation
 log_step "==> Шаг 5/6: Генерация криптографических ключей и конфигураций..."
 
-# Generate Reality X25519 keys
+# Generate Reality X25519 keys (supports both legacy 'Public key:' and newer Xray v25+ 'Password:' outputs)
+REALITY_PRIVATE_KEY=""
+REALITY_PUBLIC_KEY=""
 if [[ -x /usr/local/bin/xray ]]; then
-    XRAY_KEYS=$(/usr/local/bin/xray x25519)
-    REALITY_PRIVATE_KEY=$(echo "${XRAY_KEYS}" | grep -i "Private" | awk '{print $NF}' | tr -d '[:space:]')
-    REALITY_PUBLIC_KEY=$(echo "${XRAY_KEYS}" | grep -i "Public" | awk '{print $NF}' | tr -d '[:space:]')
-else
+    XRAY_KEYS=$(/usr/local/bin/xray x25519 2>/dev/null || true)
+    REALITY_PRIVATE_KEY=$(echo "${XRAY_KEYS}" | grep -iE "Private" | head -n1 | awk '{print $NF}' | tr -d '[:space:]' || true)
+    REALITY_PUBLIC_KEY=$(echo "${XRAY_KEYS}" | grep -iE "Public|Password" | head -n1 | awk '{print $NF}' | tr -d '[:space:]' || true)
+fi
+
+if [[ -z "${REALITY_PRIVATE_KEY}" || -z "${REALITY_PUBLIC_KEY}" ]]; then
+    log_warn "Парсинг xray x25519 не дал полную пару ключей, используем криптографический fallback Python..."
     KEYS_PY=$(python3 -c "
 import base64
 from cryptography.hazmat.primitives.asymmetric import x25519
+from cryptography.hazmat.primitives import serialization
 priv = x25519.X25519PrivateKey.generate()
 pub = priv.public_key()
-from cryptography.hazmat.primitives import serialization
 priv_bytes = priv.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
 pub_bytes = pub.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
 priv_b64 = base64.urlsafe_b64encode(priv_bytes).decode().rstrip('=')
@@ -1794,7 +1834,7 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now votex-subscription > /dev/null 2>&1
+systemctl enable --now votex-subscription > /dev/null 2>&1 || true
 systemctl restart votex-subscription > /dev/null 2>&1 || true
 
 sleep 1

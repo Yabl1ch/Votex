@@ -105,10 +105,104 @@ impl russh::client::Handler for StrictHostKeyVerifier {
     }
 }
 
+struct ProvisioningGuard<'a> {
+    flag: &'a Mutex<bool>,
+}
+
+impl<'a> Drop for ProvisioningGuard<'a> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.flag.lock() {
+            *guard = false;
+        }
+    }
+}
+
+pub async fn authenticate_ssh_with_fallback(
+    session: &mut russh::client::Handle<StrictHostKeyVerifier>,
+    username: &str,
+    password: &str,
+    emit_log: &(dyn Fn(String) + Send + Sync),
+) -> Result<(), String> {
+    // 1. Standard SSH "password" authentication
+    let pass_res = timeout(Duration::from_secs(15), session.authenticate_password(username, password)).await;
+    let remaining_after_password = match pass_res {
+        Ok(Ok(russh::client::AuthResult::Success)) => return Ok(()),
+        Ok(Ok(russh::client::AuthResult::Failure { remaining_methods })) => Some(remaining_methods),
+        Ok(Err(e)) => {
+            emit_log(format!(
+                "[VOTEX-INFO] Метод password вернул ошибку ({}), пробуем keyboard-interactive...",
+                e
+            ));
+            None
+        }
+        Err(_) => {
+            emit_log("[VOTEX-INFO] Таймаут метода password, пробуем keyboard-interactive...".to_string());
+            None
+        }
+    };
+
+    // 2. Fallback to "keyboard-interactive" (PAM / Debian 12+ / Ubuntu 24.04 / some VPS hosters)
+    let kbd_res = timeout(
+        Duration::from_secs(15),
+        session.authenticate_keyboard_interactive_start(username, None::<String>),
+    )
+    .await;
+
+    let mut current = match kbd_res {
+        Ok(Ok(resp)) => resp,
+        Ok(Err(e)) => {
+            if let Some(methods) = remaining_after_password {
+                if methods.is_empty() {
+                    return Err("Ошибка аутентификации SSH: неверный логин или пароль".to_string());
+                }
+            }
+            return Err(format!("Ошибка аутентификации SSH: {}", e));
+        }
+        Err(_) => {
+            return Err("Таймаут аутентификации SSH (15 сек)".to_string());
+        }
+    };
+
+    for _round in 0..5 {
+        match current {
+            russh::client::KeyboardInteractiveAuthResponse::Success => return Ok(()),
+            russh::client::KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
+                let responses: Vec<String> = prompts.iter().map(|_| password.to_string()).collect();
+                match timeout(
+                    Duration::from_secs(15),
+                    session.authenticate_keyboard_interactive_respond(responses),
+                )
+                .await
+                {
+                    Ok(Ok(next)) => current = next,
+                    Ok(Err(e)) => return Err(format!("Ошибка ответа keyboard-interactive SSH: {}", e)),
+                    Err(_) => return Err("Таймаут ответа keyboard-interactive SSH".to_string()),
+                }
+            }
+            russh::client::KeyboardInteractiveAuthResponse::Failure { remaining_methods } => {
+                let methods_str = format!("{:?}", remaining_methods);
+                if methods_str.contains("PublicKey")
+                    && !methods_str.contains("Password")
+                    && !methods_str.contains("KeyboardInteractive")
+                {
+                    return Err(
+                        "Сервер отклонил вход по паролю: на этом VPS разрешена авторизация только по SSH-ключу (PasswordAuthentication no)."
+                            .to_string(),
+                    );
+                }
+                return Err("Ошибка аутентификации SSH: неверный пароль или имя пользователя".to_string());
+            }
+        }
+    }
+
+    Err("Превышено число шагов интерактивной SSH-аутентификации".to_string())
+}
+
 pub async fn connect_ssh_with_retry(
     config: Arc<russh::client::Config>,
     host: &str,
     port: u16,
+    per_attempt_timeout_secs: u64,
     detected_fingerprint: Arc<Mutex<Option<String>>>,
     verification_error: Arc<Mutex<Option<String>>>,
     is_tofu: Arc<Mutex<bool>>,
@@ -122,6 +216,7 @@ pub async fn connect_ssh_with_retry(
         Duration::from_millis(2000),
         Duration::from_millis(3000),
     ];
+    let attempt_timeout = Duration::from_secs(per_attempt_timeout_secs.clamp(10, 60));
     let mut last_error = String::new();
 
     for attempt in 1..=MAX_ATTEMPTS {
@@ -136,7 +231,7 @@ pub async fn connect_ssh_with_retry(
         };
 
         match timeout(
-            Duration::from_secs(15),
+            attempt_timeout,
             russh::client::connect(Arc::clone(&config), (host, port), handler),
         )
         .await
@@ -149,7 +244,8 @@ pub async fn connect_ssh_with_retry(
                 last_error = format!("Ошибка подключения по SSH к {}:{}: {}", host, port, err_str);
                 if attempt < MAX_ATTEMPTS {
                     emit_log(format!(
-                        "[VOTEX-INFO] Повторная попытка подключения к SSH (попытка {}/{})...",
+                        "[VOTEX-INFO] Повторная попытка подключения к SSH ({}) — попытка {}/{}...",
+                        err_str,
                         attempt + 1,
                         MAX_ATTEMPTS
                     ));
@@ -158,7 +254,12 @@ pub async fn connect_ssh_with_retry(
                 }
             }
             Err(_) => {
-                last_error = format!("Таймаут подключения (15 сек) к {}:{}", host, port);
+                last_error = format!(
+                    "Таймаут подключения ({} сек) к {}:{}",
+                    attempt_timeout.as_secs(),
+                    host,
+                    port
+                );
                 if attempt < MAX_ATTEMPTS {
                     emit_log(format!(
                         "[VOTEX-INFO] Повторная попытка подключения к SSH (попытка {}/{})...",
@@ -209,6 +310,7 @@ pub async fn run_provisioning(
     port: u16,
     username: String,
     password: Option<String>,
+    timeout_secs: Option<u64>,
 ) -> Result<VotexReport, String> {
     let host = host.trim().to_string();
     let username = if username.trim().is_empty() {
@@ -229,6 +331,10 @@ pub async fn run_provisioning(
         }
         *in_progress = true;
     }
+    // Always clear provisioning lock on any exit path
+    let _provisioning_guard = ProvisioningGuard {
+        flag: &state.is_provisioning,
+    };
 
     let emit_log = |msg: String| {
         let _ = app.emit("ssh-log", msg);
@@ -245,11 +351,13 @@ pub async fn run_provisioning(
     let verification_error = Arc::new(Mutex::new(None));
     let is_tofu = Arc::new(Mutex::new(false));
     let is_key_changed = Arc::new(Mutex::new(false));
+    let per_attempt_timeout = timeout_secs.unwrap_or(20);
 
-    let mut session = match connect_ssh_with_retry(
+    let mut session = connect_ssh_with_retry(
         config,
         &host,
         port,
+        per_attempt_timeout,
         Arc::clone(&detected_fingerprint),
         Arc::clone(&verification_error),
         Arc::clone(&is_tofu),
@@ -257,16 +365,7 @@ pub async fn run_provisioning(
         Some(app.clone()),
         &emit_log,
     )
-    .await
-    {
-        Ok(handle) => handle,
-        Err(e) => {
-            if let Ok(mut in_progress) = state.is_provisioning.lock() {
-                *in_progress = false;
-            }
-            return Err(e);
-        }
-    };
+    .await?;
 
     let detected_fp = detected_fingerprint.lock().ok().and_then(|g| g.clone());
     let tofu_active = is_tofu.lock().map(|g| *g).unwrap_or(false);
@@ -284,24 +383,8 @@ pub async fn run_provisioning(
     }
 
     emit_log("[1/7] Аутентификация пользователя...".to_string());
-    let auth_result = session.authenticate_password(&username, &password).await;
-    match auth_result {
-        Ok(russh::client::AuthResult::Success) => {
-            emit_log(format!("[OK] Успешная аутентификация для пользователя '{}'", username));
-        }
-        Ok(_) => {
-            if let Ok(mut in_progress) = state.is_provisioning.lock() {
-                *in_progress = false;
-            }
-            return Err("Ошибка аутентификации SSH: неверный пароль или пользователь".to_string());
-        }
-        Err(e) => {
-            if let Ok(mut in_progress) = state.is_provisioning.lock() {
-                *in_progress = false;
-            }
-            return Err(format!("Критическая ошибка SSH при авторизации: {}", e));
-        }
-    }
+    authenticate_ssh_with_fallback(&mut session, &username, &password, &emit_log).await?;
+    emit_log(format!("[OK] Успешная аутентификация для пользователя '{}'", username));
 
     emit_log("[2/7] Загрузка и запуск скрипта развертывания Votex...".to_string());
 
@@ -452,6 +535,7 @@ pub async fn rotate_server_keys(
         config,
         &host,
         port,
+        20,
         Arc::clone(&detected_fingerprint),
         Arc::clone(&verification_error),
         Arc::clone(&is_tofu),
@@ -461,13 +545,8 @@ pub async fn rotate_server_keys(
     )
     .await?;
 
-    let auth_result = session.authenticate_password(&username, &password).await;
-    match auth_result {
-        Ok(russh::client::AuthResult::Success) => {
-            emit_log("[KEY-ROTATION] Аутентификация успешна. Выполнение генерации новых криптографических ключей...".to_string());
-        }
-        _ => return Err("Ошибка аутентификации SSH при ротации ключей".to_string()),
-    }
+    authenticate_ssh_with_fallback(&mut session, &username, &password, &emit_log).await?;
+    emit_log("[KEY-ROTATION] Аутентификация успешна. Выполнение генерации новых криптографических ключей...".to_string());
 
     let channel = session
         .channel_open_session()
@@ -496,14 +575,25 @@ NEW_SS_PASS=$(openssl rand -base64 16)
 NEW_HY_PASS=$(openssl rand -hex 16)
 NEW_TOKEN=$(openssl rand -hex 16)
 
-# Generate new Reality keys
+# Generate new Reality keys (supports both legacy Public key and newer Xray v25+ Password outputs)
+NEW_PRIVKEY=""
+NEW_PUBKEY=""
 if [[ -x /usr/local/bin/xray ]]; then
-    XRAY_KEYS=$(/usr/local/bin/xray x25519)
-    NEW_PRIVKEY=$(echo "$XRAY_KEYS" | grep -i "Private" | awk "{print \$NF}" | tr -d "[:space:]")
-    NEW_PUBKEY=$(echo "$XRAY_KEYS" | grep -i "Public" | awk "{print \$NF}" | tr -d "[:space:]")
-else
-    NEW_PRIVKEY=$(openssl rand -base64 32)
-    NEW_PUBKEY=$(openssl rand -base64 32)
+    XRAY_KEYS=$(/usr/local/bin/xray x25519 2>/dev/null || true)
+    NEW_PRIVKEY=$(echo "$XRAY_KEYS" | grep -iE "Private" | head -n1 | awk "{print \$NF}" | tr -d "[:space:]" || true)
+    NEW_PUBKEY=$(echo "$XRAY_KEYS" | grep -iE "Public|Password" | head -n1 | awk "{print \$NF}" | tr -d "[:space:]" || true)
+fi
+if [[ -z "$NEW_PRIVKEY" || -z "$NEW_PUBKEY" ]]; then
+    KEYS_PY=$(python3 -c "
+import base64
+from cryptography.hazmat.primitives.asymmetric import x25519
+from cryptography.hazmat.primitives import serialization
+priv = x25519.X25519PrivateKey.generate()
+pub = priv.public_key()
+print(base64.urlsafe_b64encode(priv.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())).decode().rstrip(\"=\"), base64.urlsafe_b64encode(pub.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode().rstrip(\"=\"))
+")
+    NEW_PRIVKEY=$(echo "$KEYS_PY" | awk "{print \$1}")
+    NEW_PUBKEY=$(echo "$KEYS_PY" | awk "{print \$2}")
 fi
 
 # Update /etc/votex/config.json
@@ -882,6 +972,7 @@ pub async fn restore_subscription_from_server(
         config,
         &host,
         port,
+        20,
         Arc::clone(&detected_fingerprint),
         Arc::clone(&verification_error),
         Arc::clone(&is_tofu),
@@ -907,18 +998,8 @@ pub async fn restore_subscription_from_server(
     }
 
     emit_log("[RESTORE] Аутентификация SSH пользователя...".to_string());
-    let auth_result = session.authenticate_password(&username, &password).await;
-    match auth_result {
-        Ok(russh::client::AuthResult::Success) => {
-            emit_log(format!("[OK] Успешная аутентификация для пользователя '{}'", username));
-        }
-        Ok(_) => {
-            return Err("Ошибка аутентификации SSH: неверный пароль или пользователь".to_string());
-        }
-        Err(e) => {
-            return Err(format!("Критическая ошибка SSH при авторизации: {}", e));
-        }
-    }
+    authenticate_ssh_with_fallback(&mut session, &username, &password, &emit_log).await?;
+    emit_log(format!("[OK] Успешная аутентификация для пользователя '{}'", username));
 
     emit_log("[RESTORE] Чтение конфигурационных файлов Votex (/etc/votex/config.json)...".to_string());
 

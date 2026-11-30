@@ -31,7 +31,7 @@ Votex — это простое настольное приложение для
 ## Быстрый старт: 3 простых шага
 
 ### Шаг 1. Скачайте приложение
-Загрузите готовый файл [`votex.exe`](https://github.com/Yabl1ch/Votex/releases/latest/download/votex.exe) (или [портативный ZIP-архив](https://github.com/Yabl1ch/Votex/releases/latest/download/Votex_1.0.0_portable.zip)). Установка в операционную систему не требуется — просто запустите скачанный файл.
+Загрузите готовый файл [`votex.exe`](https://github.com/Yabl1ch/Votex/releases/latest/download/votex.exe) (или [портативный ZIP-архив](https://github.com/Yabl1ch/Votex/releases/latest/download/Votex_1.0.1_portable.zip)). Установка в операционную систему не требуется — просто запустите скачанный файл.
 
 ### Шаг 2. Введите данные вашего сервера
 В открывшемся окне Votex перейдите на вкладку **«Мастер установки»**:

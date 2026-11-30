@@ -194,6 +194,12 @@ class TestVotexInstallScript(unittest.TestCase):
         self.assertIn("/etc/os-release", self.script_content)
         self.assertIn("pidof systemd", self.script_content)
 
+    def test_modern_xray_key_parsing_and_nonfatal_swap(self):
+        """Ensure xray x25519 supports Password output and swap failure is non-fatal."""
+        self.assertIn("Public|Password", self.script_content)
+        self.assertIn("SWAP_ALLOC_OK", self.script_content)
+        self.assertIn("iptables", self.script_content)
+
 
 if __name__ == "__main__":
     unittest.main()

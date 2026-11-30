@@ -34,6 +34,7 @@ export const ProvisioningPage: React.FC = () => {
   const {
     vpsConfig,
     setVpsConfig,
+    sshTimeout,
     status,
     setStatus,
     progress,
@@ -54,6 +55,7 @@ export const ProvisioningPage: React.FC = () => {
 
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [portInput, setPortInput] = useState<string>(String(vpsConfig.port || 22));
 
   // Validate form fields
   const validateForm = (): boolean => {
@@ -70,8 +72,8 @@ export const ProvisioningPage: React.FC = () => {
       return false;
     }
 
-    const port = Number(vpsConfig.port);
-    if (!isValidPort(port)) {
+    const portNum = Number(portInput.trim());
+    if (!portInput.trim() || !isValidPort(portNum)) {
       setValidationError("SSH-порт должен быть целым числом в диапазоне 1–65535 (по умолчанию 22)");
       return false;
     }
@@ -83,15 +85,17 @@ export const ProvisioningPage: React.FC = () => {
   const handleTestConnection = async () => {
     if (!validateForm()) return;
 
+    const port = Number(portInput.trim()) || 22;
+    setVpsConfig({ port });
     setError(null);
     setStatus("testing");
-    appendLog(`==> [VOTEX-STEP] Проверка доступности порта ${vpsConfig.port} на узле ${vpsConfig.host.trim()}...`);
+    appendLog(`==> [VOTEX-STEP] Проверка доступности порта ${port} на узле ${vpsConfig.host.trim()}...`);
 
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const res = await invoke<ConnectionTestResult>("test_connection", {
         host: vpsConfig.host.trim(),
-        port: Number(vpsConfig.port) || 22,
+        port,
       });
 
       if (res.reachable) {
@@ -126,20 +130,24 @@ export const ProvisioningPage: React.FC = () => {
       return;
     }
 
+    const port = Number(portInput.trim()) || 22;
+    setVpsConfig({ port });
+
     clearLogs();
     setError(null);
     setValidationError(null);
     setStatus("provisioning");
     setProgress(10);
-    appendLog(`==> [VOTEX-STEP] [1/7] Установка безопасного SSH-соединения с ${vpsConfig.host.trim()}:${vpsConfig.port}...`);
+    appendLog(`==> [VOTEX-STEP] [1/7] Установка безопасного SSH-соединения с ${vpsConfig.host.trim()}:${port}...`);
 
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const finalReport = await invoke<VotexReport>("run_provisioning", {
         host: vpsConfig.host.trim(),
-        port: Number(vpsConfig.port) || 22,
+        port,
         username: vpsConfig.username.trim() || "root",
         password,
+        timeoutSecs: sshTimeout,
       });
 
       setReport(finalReport);
@@ -151,7 +159,7 @@ export const ProvisioningPage: React.FC = () => {
       // Save to encrypted Vault
       await saveVpsToVault({
         host: finalReport.server_ip,
-        port: Number(vpsConfig.port) || 22,
+        port,
         username: vpsConfig.username.trim() || "root",
         subscription_token: finalReport.subscription_token,
         subscription_url: finalReport.subscription_url,
@@ -224,10 +232,15 @@ export const ProvisioningPage: React.FC = () => {
                   <GlassInput
                     label="SSH Порт"
                     placeholder="22"
-                    value={vpsConfig.port}
+                    value={portInput}
                     onChange={(e) => {
+                      const val = e.target.value.replace(/[^\d]/g, "");
                       setValidationError(null);
-                      setVpsConfig({ port: Number(e.target.value) || 22 });
+                      setPortInput(val);
+                      const parsed = Number(val);
+                      if (parsed >= 1 && parsed <= 65535) {
+                        setVpsConfig({ port: parsed });
+                      }
                     }}
                   />
                 </div>

@@ -210,6 +210,18 @@ class TestPhase4BusinessLogic(unittest.TestCase):
         with open(lib_rs_path, "r", encoding="utf-8") as f:
             lib_content = f.read()
         self.assertIn("restore_subscription_from_server", lib_content)
+        self.assertIn("open_external_url", lib_content)
+        self.assertIn("get_app_build_info", lib_content)
+
+    def test_update_checker_and_external_opener(self):
+        """Ensure SettingsPage checks SHA-256/Semver and opens URLs via Tauri command."""
+        settings_path = os.path.join(PAGES_DIR, "SettingsPage.tsx")
+        with open(settings_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("get_app_build_info", content)
+        self.assertIn("open_external_url", content)
+        self.assertIn("compareSemver", content)
+        self.assertIn("exe_sha256", content)
 
 
 if __name__ == "__main__":

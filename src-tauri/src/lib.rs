@@ -6,6 +6,7 @@ use commands::benchmark::{run_quick_ping, run_speed_test};
 use commands::server_status::{fetch_server_metrics, reboot_server, restart_service, test_connection};
 use commands::ssh::{restore_subscription_from_server, rotate_server_keys, run_provisioning};
 use commands::subscription::{clear_saved_vps, get_saved_vps, regenerate_subscription_token, save_saved_vps};
+use commands::updates::{get_app_build_info, open_external_url};
 use state::AppState;
 
 #[cfg(target_os = "windows")]
@@ -84,7 +85,9 @@ pub fn run() {
             reboot_server,
             regenerate_subscription_token,
             rotate_server_keys,
-            restore_subscription_from_server
+            restore_subscription_from_server,
+            get_app_build_info,
+            open_external_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running votex application");

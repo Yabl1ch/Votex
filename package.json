@@ -1,6 +1,6 @@
 {
   "name": "votex",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Anticensorship automated VPN manager and VPS provisioner",
   "private": true,
   "type": "module",
