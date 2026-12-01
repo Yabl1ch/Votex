@@ -24,7 +24,6 @@ wheels/
 
 # Rust / Tauri
 /src-tauri/target/
-Cargo.lock
 
 # Node / Frontend
 node_modules/
