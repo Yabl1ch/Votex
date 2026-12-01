@@ -570,8 +570,8 @@ pub async fn run_provisioning(
     let _ = session
         .disconnect(
             russh::Disconnect::ByApplication,
-            "Provisioning finished".to_string(),
-            "en".to_string(),
+            "Provisioning finished",
+            "en",
         )
         .await;
 
@@ -791,8 +791,8 @@ echo "REALITY_SNI:${REALITY_SNI}"
     let _ = session
         .disconnect(
             russh::Disconnect::ByApplication,
-            "Key rotation finished".to_string(),
-            "en".to_string(),
+            "Key rotation finished",
+            "en",
         )
         .await;
 
@@ -1153,8 +1153,8 @@ fi
     let _ = session
         .disconnect(
             russh::Disconnect::ByApplication,
-            "Restore finished".to_string(),
-            "en".to_string(),
+            "Restore finished",
+            "en",
         )
         .await;
 
@@ -1319,8 +1319,8 @@ cat "$CONFIG_FILE"
     let _ = session
         .disconnect(
             russh::Disconnect::ByApplication,
-            "Token refresh finished".to_string(),
-            "en".to_string(),
+            "Token refresh finished",
+            "en",
         )
         .await;
 
