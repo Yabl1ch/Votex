@@ -188,7 +188,7 @@
       if (!resp.ok) return;
       const data = await resp.json();
 
-      const tag = data.tag_name || "v1.0.2";
+      const tag = data.tag_name || "v1.0.3";
       const headerVer = document.getElementById("header-version");
       const liveVer = document.getElementById("live-version");
       if (headerVer) headerVer.textContent = tag;

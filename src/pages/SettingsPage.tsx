@@ -62,7 +62,7 @@ export const SettingsPage: React.FC = () => {
     clearSavedVps,
   } = useAppStore();
 
-  const fallbackVersion = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.0.2";
+  const fallbackVersion = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.0.3";
   const [savedVaultRecord, setSavedVaultRecord] = useState<VaultRecord | null>(null);
   const [vaultError, setVaultError] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);

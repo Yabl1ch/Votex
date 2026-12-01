@@ -112,15 +112,15 @@ export const SecurityPage: React.FC = () => {
               <div className="space-y-2 text-xs">
                 <div className="flex items-center justify-between p-2 rounded-lg bg-[rgba(15,34,26,0.6)]">
                   <span className="text-[#A7F3D0]">Лимит попыток (maxretry):</span>
-                  <span className="font-mono text-[#ECFDF5]">4 попытки</span>
+                  <span className="font-mono text-[#ECFDF5]">10 попыток</span>
                 </div>
                 <div className="flex items-center justify-between p-2 rounded-lg bg-[rgba(15,34,26,0.6)]">
                   <span className="text-[#A7F3D0]">Длительность бана (bantime):</span>
-                  <span className="font-mono text-[#ECFDF5]">86400 сек (24ч)</span>
+                  <span className="font-mono text-[#ECFDF5]">900 сек (15м)</span>
                 </div>
                 <div className="flex items-center justify-between p-2 rounded-lg bg-[rgba(15,34,26,0.6)]">
                   <span className="text-[#A7F3D0]">Окно наблюдения (findtime):</span>
-                  <span className="font-mono text-[#ECFDF5]">600 сек (10м)</span>
+                  <span className="font-mono text-[#ECFDF5]">300 сек (5м)</span>
                 </div>
                 <div className="flex items-center justify-between p-2 rounded-lg bg-[rgba(15,34,26,0.6)]">
                   <span className="text-[#A7F3D0]">Защищаемый порт:</span>

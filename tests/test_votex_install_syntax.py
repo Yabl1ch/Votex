@@ -83,11 +83,12 @@ class TestVotexInstallScript(unittest.TestCase):
         self.assertIn("/swapfile", self.script_content)
         self.assertIn("fallocate -l 2G /swapfile", self.script_content)
 
-        # Fail2ban (Targeted iptables to avoid CGNAT collateral lockout)
+        # Fail2ban (Owner-safe whitelist + gentle 15m ban against bots only)
         self.assertIn("/etc/fail2ban/jail.d/votex-ssh.local", self.script_content)
-        self.assertIn("maxretry = 5", self.script_content)
-        self.assertIn("findtime = 600", self.script_content)
-        self.assertIn("bantime = 43200", self.script_content)
+        self.assertIn("ignoreip = ${F2B_IGNOREIP}", self.script_content)
+        self.assertIn("maxretry = 10", self.script_content)
+        self.assertIn("findtime = 300", self.script_content)
+        self.assertIn("bantime = 900", self.script_content)
         self.assertIn('banaction = iptables-multiport[port="${SSH_PORT}", protocol=tcp]', self.script_content)
 
         # Service Hardening (OOMScoreAdjust and crash loop immunity)

@@ -1,6 +1,6 @@
 [package]
 name = "votex"
-version = "1.0.2"
+version = "1.0.3"
 description = "Votex Anticensorship VPN Manager"
 authors = ["Yabl1ch"]
 edition = "2021"

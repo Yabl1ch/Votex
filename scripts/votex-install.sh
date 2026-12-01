@@ -365,21 +365,35 @@ EOF
 sysctl --system > /dev/null 2>&1 || true
 log_info "Сетевой стек и память оптимизированы (TCP BBR + Swap Tuning активированы)"
 
-# 3.2. Fail2ban SSH jail configuration (Targeted iptables to avoid CGNAT collateral lockout)
+# 3.2. Fail2ban SSH jail configuration (Owner-safe whitelist + gentle 15m ban against bots only)
 mkdir -p /etc/fail2ban/jail.d
+OWNER_IP=$(echo "${SSH_CLIENT:-${SSH_CONNECTION:-}}" | awk '{print $1}' | tr -d '[:space:]' || true)
+F2B_IGNOREIP="127.0.0.1/8 ::1"
+if [[ -n "${OWNER_IP}" && "${OWNER_IP}" =~ ^[0-9a-fA-F.:]+$ ]]; then
+    F2B_IGNOREIP="${F2B_IGNOREIP} ${OWNER_IP}"
+fi
+F2B_BACKEND="auto"
+if [[ ! -f /var/log/auth.log ]]; then
+    F2B_BACKEND="systemd"
+fi
 cat << EOF > /etc/fail2ban/jail.d/votex-ssh.local
 [sshd]
 enabled = true
 port = ${SSH_PORT}
 filter = sshd
-maxretry = 5
-findtime = 600
-bantime = 43200
+backend = ${F2B_BACKEND}
+ignoreip = ${F2B_IGNOREIP}
+maxretry = 10
+findtime = 300
+bantime = 900
 banaction = iptables-multiport[port="${SSH_PORT}", protocol=tcp]
 EOF
 systemctl enable --now fail2ban > /dev/null 2>&1 || true
 systemctl restart fail2ban > /dev/null 2>&1 || true
-log_info "Fail2ban активирован: изолированная защита порта SSH ${SSH_PORT} от брутфорса (бан на 12ч после 5 ошибок)"
+if [[ -n "${OWNER_IP}" ]]; then
+    fail2ban-client set sshd unbanip "${OWNER_IP}" > /dev/null 2>&1 || true
+fi
+log_info "Fail2ban активирован: мягкая защита SSH ${SSH_PORT} (10 ошибок -> бан 15м, IP владельца ${OWNER_IP:-localhost} в белом списке)"
 
 # 3.3. UFW Firewall configuration
 ufw --force reset > /dev/null 2>&1 || true
@@ -387,6 +401,11 @@ ufw default deny incoming > /dev/null 2>&1 || true
 ufw default allow outgoing > /dev/null 2>&1 || true
 ufw allow "${SSH_PORT}/tcp" comment 'Votex SSH' > /dev/null 2>&1 || true
 [[ "${SSH_PORT}" != "22" ]] && ufw allow 22/tcp comment 'Votex Default SSH' > /dev/null 2>&1 || true
+for detected_ssh in $(ss -tlnp 2>/dev/null | grep sshd | awk '{print $4}' | awk -F: '{print $NF}' | sort -u || true); do
+    if [[ "${detected_ssh}" =~ ^[0-9]+$ && "${detected_ssh}" -gt 0 ]]; then
+        ufw allow "${detected_ssh}/tcp" comment 'Votex Active SSH' > /dev/null 2>&1 || true
+    fi
+done
 ufw allow 20443/tcp comment 'Votex VLESS Reality Vision' > /dev/null 2>&1 || true
 ufw allow 2053/tcp comment 'Votex VLESS Reality SplitHTTP' > /dev/null 2>&1 || true
 ufw allow 8443/tcp comment 'Votex Reality gRPC' > /dev/null 2>&1 || true
@@ -2048,7 +2067,7 @@ echo -e "${GREEN}===============================================================
 echo -e "${GREEN}        VOTEX: НАСТРОЙКА И ХАРДНИНГ УСПЕШНО ЗАВЕРШЕНЫ           ${NC}"
 echo -e "${GREEN}================================================================${NC}"
 echo -e "${CYAN}IP сервера:             ${NC}${SERVER_IP}"
-echo -e "${CYAN}Защита Fail2ban:        ${NC}Активна (SSH порт ${SSH_PORT}, 5 попыток -> бан 12ч, только порт SSH)"
+echo -e "${CYAN}Защита Fail2ban:        ${NC}Активна (SSH порт ${SSH_PORT}, 10 попыток -> бан 15м, IP владельца в белом списке)"
 echo -e "${CYAN}Фаервол UFW:            ${NC}Включен (Все неиспользуемые порты закрыты)"
 echo -e "${CYAN}TCP BBR Ускорение:      ${NC}Включено (net.core.default_qdisc = fq)"
 echo -e "${CYAN}Маскировка SNI:         ${NC}${REALITY_SNI} (TLS 1.3 / HTTP/2 подтверждены)"
