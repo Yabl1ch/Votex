@@ -3,6 +3,7 @@
 > **Votex** — Автоматизированная настройка персонального быстрого VPN на вашем сервере в 1 клик. Без сложных инструкций, работы с терминалом и блокировок.
 
 [![Скачать для Windows](https://img.shields.io/badge/Скачать%20для%20Windows-votex.exe-22c55e?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Yabl1ch/Votex/releases/latest/download/votex.exe)
+[![Официальный сайт](https://img.shields.io/badge/Сайт%20проекта-GitHub%20Pages-0f291e?style=for-the-badge&logo=githubpages&logoColor=4ade80)](https://yabl1ch.github.io/Votex/)
 [![Версия](https://img.shields.io/github/v/release/Yabl1ch/Votex?color=4ade80&label=Версия&style=for-the-badge)](https://github.com/Yabl1ch/Votex/releases/latest)
 [![Лицензия](https://img.shields.io/badge/Лицензия-MIT-162e22?style=for-the-badge)](LICENSE)
 

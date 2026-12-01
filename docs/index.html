@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Votex — бесплатное приложение с открытым исходным кодом для автоматической настройки персонального быстрого VPN на вашем VPS в 1 клик. 5 протоколов, защита от ТСПУ и умная маршрутизация для РФ." />
+  <meta name="theme-color" content="#06100C" />
+  <title>Votex — Персональный VPN на вашем сервере в 1 клик</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Перейти к содержимому</a>
+
+  <!-- Floating Organic Glass Header -->
+  <header class="site-header">
+    <div class="header-bar">
+      <a class="brand-link" href="#top" aria-label="Votex на главную">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="m9 12 2 2 4-4"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-title">
+            VOTEX
+            <span class="brand-pill mono" id="header-version">v1.0.1</span>
+          </span>
+          <span class="brand-sub">Личный антицензурный VPN</span>
+        </span>
+      </a>
+
+      <nav class="header-nav" aria-label="Основная навигация">
+        <ul class="nav-links">
+          <li><a href="#features">Возможности</a></li>
+          <li><a href="#routing">Маршрутизация</a></li>
+          <li><a href="#protocols">Протоколы</a></li>
+          <li><a href="#how-it-works">Как запустить</a></li>
+          <li><a href="#faq">Вопросы</a></li>
+        </ul>
+      </nav>
+
+      <div class="header-actions">
+        <button class="icon-btn" type="button" id="theme-toggle" aria-label="Переключить тему оформления" title="Сменить тему">
+          <svg id="theme-icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg id="theme-icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </button>
+
+        <a class="icon-btn" href="https://github.com/Yabl1ch/Votex" target="_blank" rel="noreferrer" aria-label="Репозиторий на GitHub" title="Открыть GitHub">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14 0 1.54-.01 2.79-.01 3.17 0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+          </svg>
+        </a>
+
+        <a class="btn btn-primary btn-sm" href="https://github.com/Yabl1ch/Votex/releases/latest/download/votex.exe">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span>Скачать</span>
+        </a>
+
+        <button class="menu-toggle" type="button" popovertarget="mobile-nav" popovertargetaction="toggle" aria-controls="mobile-nav" aria-label="Открыть меню навигации">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="6" x2="20" y2="6"/>
+            <line x1="4" y1="12" x2="20" y2="12"/>
+            <line x1="4" y1="18" x2="20" y2="18"/>
+          </svg>
+          <span>Меню</span>
+        </button>
+      </div>
+    </div>
+
+    <div id="mobile-nav" class="mobile-menu" popover="auto">
+      <ul class="mobile-menu-list">
+        <li><a href="#features">Возможности</a></li>
+        <li><a href="#routing">Умная маршрутизация</a></li>
+        <li><a href="#protocols">5 протоколов</a></li>
+        <li><a href="#how-it-works">Как запустить</a></li>
+        <li><a href="#faq">Частые вопросы</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- Hero Section -->
+    <section class="hero" id="top">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="hero-badges">
+            <span class="eyebrow">
+              <span class="status-dot" aria-hidden="true"></span>
+              Open Source для Windows
+            </span>
+            <span class="feature-pill mono" id="hero-release-pill">MIT License • ~17 МБ</span>
+          </div>
+
+          <h1 class="hero-title">
+            Личный быстрый VPN на вашем сервере <span class="accent">за 1 клик</span>
+          </h1>
+
+          <p class="hero-desc">
+            Votex сам подключается к вашему чистому VPS, устанавливает 5 современных протоколов обхода блокировок, настраивает защиту ядра Linux и выдаёт единую ссылку с QR-кодом для смартфона и ПК. Никаких команд в терминале, переплат за чужие VPN-сервисы и тормозов в российских банках.
+          </p>
+
+          <div class="hero-cta">
+            <a class="btn btn-primary" id="hero-download-btn" href="https://github.com/Yabl1ch/Votex/releases/latest/download/votex.exe">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              <span>Скачать votex.exe</span>
+            </a>
+
+            <a class="btn btn-secondary" href="https://github.com/Yabl1ch/Votex/releases/latest" target="_blank" rel="noreferrer">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 3h7v7"/>
+                <path d="M10 14 21 3"/>
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+              </svg>
+              <span>Релизы и исходный код</span>
+            </a>
+          </div>
+
+          <div class="release-meta" id="release-meta">
+            <span class="release-meta-item">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+              Версия: <strong class="mono" id="live-version">v1.0.1</strong>
+            </span>
+            <span class="release-meta-item">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2"/>
+                <path d="M7 8h10M7 12h6"/>
+              </svg>
+              Установка без инсталлятора (Portable)
+            </span>
+            <span class="release-meta-item">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83"/>
+              </svg>
+              Безлимитный трафик <strong class="mono" id="live-downloads">∞</strong>
+            </span>
+          </div>
+
+          <div class="hero-stats">
+            <div class="stat-tile">
+              <div class="stat-value mono">500+ Мбит/с</div>
+              <div class="stat-label">Скорость Reality &amp; Hysteria 2</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-value mono">~3 мин</div>
+              <div class="stat-label">Полная автонастройка VPS</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-value mono">5 каналов</div>
+              <div class="stat-label">Авторезерв от блокировок</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive Live Preview of the Votex Desktop App -->
+        <div class="bento-card app-preview" aria-label="Интерактивный предпросмотр интерфейса Votex">
+          <div class="preview-topbar">
+            <div class="preview-dots" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <div class="preview-tabs" role="tablist" aria-label="Экраны приложения Votex">
+              <button class="preview-tab" type="button" role="tab" aria-selected="true" aria-controls="panel-dashboard" id="tab-dashboard">Главная</button>
+              <button class="preview-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-install" id="tab-install">Установка</button>
+              <button class="preview-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-sub" id="tab-sub">Подписка</button>
+            </div>
+          </div>
+
+          <!-- Panel 1: Dashboard -->
+          <div class="preview-panel is-active" role="tabpanel" id="panel-dashboard" aria-labelledby="tab-dashboard">
+            <div class="preview-metrics">
+              <div class="metric-box">
+                <div class="k">Статус узла</div>
+                <div class="v green">Защищён и активен</div>
+              </div>
+              <div class="metric-box">
+                <div class="k">Задержка (TCP)</div>
+                <div class="v mono">24 мс • 0% потерь</div>
+              </div>
+              <div class="metric-box">
+                <div class="k">Маскировка SNI</div>
+                <div class="v mono">addons.mozilla.org</div>
+              </div>
+              <div class="metric-box">
+                <div class="k">Харднинг ядра</div>
+                <div class="v">BBR + UFW + Fail2ban</div>
+              </div>
+            </div>
+
+            <div class="mini-proto-list">
+              <div class="mini-proto-row">
+                <span><strong>VLESS Reality Vision</strong> <span class="mono" style="opacity:.65">• TCP 20443</span></span>
+                <span class="badge mono">28 мс</span>
+              </div>
+              <div class="mini-proto-row">
+                <span><strong>Hysteria 2 (Gaming)</strong> <span class="mono" style="opacity:.65">• UDP 443</span></span>
+                <span class="badge mono">19 мс</span>
+              </div>
+              <div class="mini-proto-row">
+                <span><strong>VLESS SplitHTTP (xhttp)</strong> <span class="mono" style="opacity:.65">• TCP 2053</span></span>
+                <span class="badge mono">38 мс</span>
+              </div>
+              <div class="mini-proto-row">
+                <span><strong>Reality gRPC + SS-2022</strong> <span class="mono" style="opacity:.65">• 8443 / 2088</span></span>
+                <span class="badge mono">Активно</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 2: Terminal Install Simulation -->
+          <div class="preview-panel" role="tabpanel" id="panel-install" aria-labelledby="tab-install" hidden>
+            <div class="terminal-sim mono" aria-label="Пример лога автоматической настройки VPS">
+              <span class="terminal-line step">[1/7] SSH-соединение с 89.125.126.90:22 установлено</span>
+              <span class="terminal-line ok">[OK] Успешная аутентификация root (TOFU verified)</span>
+              <span class="terminal-line step">[2/7] Подготовка 2GB Swap и системных утилит...</span>
+              <span class="terminal-line step">[3/7] TCP BBR + UFW Firewall + Fail2ban (только SSH)</span>
+              <span class="terminal-line ok">[OK] Выбран оптимальный SNI: addons.mozilla.org (14ms)</span>
+              <span class="terminal-line step">[4/7] Установка Xray-core и Hysteria 2...</span>
+              <span class="terminal-line step">[5/7] Генерация ключей X25519 и службы подписки...</span>
+              <span class="terminal-line ok">[6/7] Бенчмарк канала: 540 Mbps / 24 ms</span>
+              <span class="terminal-line ok">[7/7] Готово! Ссылка для Happ сохранена в Vault.</span>
+            </div>
+            <div class="metric-box">
+              <div class="k">Автооткат (Rollback)</div>
+              <div class="v">При любом сбое сервер возвращается в исходное состояние без потери SSH</div>
+            </div>
+          </div>
+
+          <!-- Panel 3: Subscription & QR -->
+          <div class="preview-panel" role="tabpanel" id="panel-sub" aria-labelledby="tab-sub" hidden>
+            <div class="sub-url-box mono">
+              http://89.125.126.90:18080/sub/9f8a3c2e1b4d5e6f7a8b9c0d1e2f3a4b
+            </div>
+            <div class="qr-preview-row">
+              <div class="qr-box" aria-hidden="true">
+                <svg viewBox="0 0 36 36" fill="currentColor">
+                  <path d="M2 2h12v12H2V2zm3 3v6h6V5H5zm2 2h2v2H7V7zM22 2h12v12H22V2zm3 3v6h6V5h-6zm2 2h2v2h-2V7zM2 22h12v12H2V22zm3 3v6h6v-6H5zm2 2h2v2H7v-2zM16 4h3v4h-3V4zm0 6h2v4h-2v-4zm4 4h2v2h-2v-2zm-4 4h4v3h-4v-3zm6 0h3v3h-3v-3zm5-2h3v5h-3v-5zm-11 6h2v4h-2v-4zm4 2h4v2h-4v-2zm6 0h4v4h-4v-4zm-4 4h3v4h-3v-4zm6 4h4v4h-4v-4zm-10 2h2v2h-2v-2z"/>
+                </svg>
+              </div>
+              <div>
+                <strong style="display:block; margin-bottom:.25rem;">Единый профиль для всех устройств</strong>
+                <p class="card-text" style="font-size:.83rem;">
+                  Отсканируйте QR-код в Happ на iOS или Android либо вставьте ссылку в v2rayN на Windows. Все 5 протоколов и правила маршрутизации РФ импортируются сразу.
+                </p>
+              </div>
+            </div>
+            <div class="metric-box">
+              <div class="k">Восстановление подписки</div>
+              <div class="v">Удалили профиль? Нажмите «Восстановить с сервера» — конфиг подтянется за 2 сек</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features Bento Grid -->
+    <section class="section" id="features">
+      <div class="container">
+        <header class="section-header reveal-on-scroll">
+          <span class="eyebrow">Зачем это нужно</span>
+          <h2 class="section-title">Ваш сервер — ваши правила и максимальная скорость</h2>
+          <p class="section-lead">
+            Публичные VPN-сервисы делят один канал между тысячами людей, тормозят, блокируются за пару недель и собирают историю посещений. С Votex вы за три минуты поднимаете собственный узел за 150–300 рублей в месяц.
+          </p>
+        </header>
+
+        <div class="bento-grid-12">
+          <!-- Wide Interactive Card: Smart Routing -->
+          <article class="bento-card col-7 reveal-on-scroll" id="routing">
+            <div class="card-head">
+              <div>
+                <h3 class="card-title">Умная маршрутизация трафика (Smart Routing)</h3>
+                <p class="card-text">
+                  Не нужно постоянно включать и выключать VPN. Нажмите на любой сервис и посмотрите, как Votex разделяет соединения автоматически:
+                </p>
+              </div>
+              <span class="card-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/>
+                  <path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/>
+                </svg>
+              </span>
+            </div>
+
+            <div class="router-controls" role="group" aria-label="Выберите сайт для проверки маршрутизации">
+              <button class="route-chip mono" type="button" data-domain="sberbank.ru" data-mode="direct" data-reason="Российские банки, Госуслуги и зона .ru идут напрямую через вашего провайдера без задержек" aria-pressed="true">sberbank.ru</button>
+              <button class="route-chip mono" type="button" data-domain="gosuslugi.ru" data-mode="direct" data-reason="Государственные порталы и локальные сервисы РФ работают на полной домашней скорости" aria-pressed="false">gosuslugi.ru</button>
+              <button class="route-chip mono" type="button" data-domain="ozon.ru" data-mode="direct" data-reason="Маркетплейсы Ozon, Wildberries, Avito и Яндекс не требуют отключения VPN" aria-pressed="false">ozon.ru</button>
+              <button class="route-chip mono" type="button" data-domain="youtube.com" data-mode="proxy" data-reason="Видео в 4K, Discord и зарубежный веб автоматически идут через скоростной туннель VLESS Reality" aria-pressed="false">youtube.com</button>
+              <button class="route-chip mono" type="button" data-domain="chatgpt.com" data-mode="proxy" data-reason="Нейросети ChatGPT, Claude и Gemini открываются мгновенно с европейского IP вашего VPS" aria-pressed="false">chatgpt.com</button>
+              <button class="route-chip mono" type="button" data-domain="doubleclick.net" data-mode="block" data-reason="Рекламные сети, телеметрия и BitTorrent блокируются на уровне ядра для защиты сервера" aria-pressed="false">doubleclick.net</button>
+            </div>
+
+            <div class="router-result" aria-live="polite">
+              <div>
+                <div class="mono" id="route-domain-label" style="font-weight:700; font-size:0.98rem;">sberbank.ru</div>
+                <div id="route-reason-label" style="font-size:0.84rem; color:var(--text-dim); margin-top:0.2rem;">
+                  Российские банки, Госуслуги и зона .ru идут напрямую через вашего провайдера без задержек
+                </div>
+              </div>
+              <span class="route-badge direct mono" id="route-mode-badge">DIRECT (Напрямую)</span>
+            </div>
+          </article>
+
+          <!-- Side Card: Security & Local Vault -->
+          <article class="bento-card col-5 reveal-on-scroll">
+            <div class="card-head">
+              <div>
+                <h3 class="card-title">Локальный сейф и нулевая телеметрия</h3>
+                <p class="card-text">
+                  Votex работает локально на вашем ПК на нативном асинхронном движке Rust. Пароли и ключи шифруются стандартом AES-256-GCM с привязкой к Windows Credential Manager.
+                </p>
+              </div>
+              <span class="card-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                </svg>
+              </span>
+            </div>
+
+            <div class="bento-subcard">
+              <div style="font-weight:600; font-size:0.9rem; margin-bottom:0.35rem;">Полный контроль в ваших руках</div>
+              <p class="card-text" style="font-size:0.85rem;">
+                Никаких облачных аккаунтов, посредников и сборов аналитики. Даже отпечатки SSH-сервера проверяются по модели TOFU против перехвата трафика.
+              </p>
+            </div>
+
+            <div class="pill-list">
+              <span class="feature-pill">AES-256-GCM Vault</span>
+              <span class="feature-pill">Ротация ключей в 1 клик</span>
+              <span class="feature-pill">Без логов</span>
+            </div>
+          </article>
+
+          <!-- Bottom Row: 3 Cards -->
+          <article class="bento-card col-4 reveal-on-scroll">
+            <div class="card-head">
+              <div>
+                <h3 class="card-title">Защита от ТСПУ и DPI</h3>
+              </div>
+              <span class="card-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                </svg>
+              </span>
+            </div>
+            <p class="card-text">
+              Перед установкой Votex автоматически выбирает самый быстрый доверенный SNI-домен с TLS 1.3 и HTTP/2, а клиенты получают фрагментацию TLS ClientHello. Для провайдера ваш VPN выглядит как обычный HTTPS-сайт.
+            </p>
+          </article>
+
+          <article class="bento-card col-4 reveal-on-scroll">
+            <div class="card-head">
+              <div>
+                <h3 class="card-title">Стабильность 24/7 без обрывов</h3>
+              </div>
+              <span class="card-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+                </svg>
+              </span>
+            </div>
+            <p class="card-text">
+              Скрипт создаёт 2 ГБ Swap, защищает службы от OOM-Killer, включает ускорение TCP BBR и настраивает Fail2ban строго на порт SSH, чтобы ваши мобильные IP из CGNAT-подсетей никогда не попали в случайный бан.
+            </p>
+          </article>
+
+          <article class="bento-card col-4 reveal-on-scroll">
+            <div class="card-head">
+              <div>
+                <h3 class="card-title">Восстановление за секунду</h3>
+              </div>
+              <span class="card-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                  <path d="M3 3v5h5"/>
+                </svg>
+              </span>
+            </div>
+            <p class="card-text">
+              Удалили подписку на телефоне или переустановили Windows? Просто откройте вкладку «Подписка» и нажмите «Восстановить с сервера» — конфиг и QR-код подтянутся с вашего VPS без перенастройки.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5 Protocols Showcase -->
+    <section class="section" id="protocols">
+      <div class="container">
+        <header class="section-header reveal-on-scroll">
+          <span class="eyebrow">Мультипротокольный стек</span>
+          <h2 class="section-title">5 независимых протоколов в одной подписке</h2>
+          <p class="section-lead">
+            Если мобильный или домашний провайдер замедляет один способ передачи данных, вы просто переключаетесь на соседний канал — все пять работают одновременно.
+          </p>
+        </header>
+
+        <div class="protocols-grid">
+          <article class="proto-card reveal-on-scroll">
+            <div>
+              <div class="proto-head">
+                <span class="proto-port mono">TCP 20443</span>
+                <span class="mono" style="font-size:0.75rem; color:var(--accent-bright);">Основной</span>
+              </div>
+              <h3 class="proto-name">VLESS Reality Vision</h3>
+              <p class="proto-desc">Флагманский протокол с TLS 1.3 маскировкой под легитимный сайт. Максимальная скорость для 4K-видео и повседневного веба.</p>
+            </div>
+            <div class="proto-meter">
+              <div class="meter-row"><span>Скорость до 500+ Мбит/с</span><span class="mono">25–35 мс</span></div>
+              <div class="meter-track"><div class="meter-fill" style="width:96%"></div></div>
+            </div>
+          </article>
+
+          <article class="proto-card reveal-on-scroll">
+            <div>
+              <div class="proto-head">
+                <span class="proto-port mono">UDP 443</span>
+                <span class="mono" style="font-size:0.75rem; color:var(--accent-bright);">Gaming</span>
+              </div>
+              <h3 class="proto-name">Hysteria 2 (QUIC)</h3>
+              <p class="proto-desc">Протокол на базе UDP и QUIC с агрессивным контролем перегрузки. Минимальный пинг для онлайн-игр, Discord и голоса.</p>
+            </div>
+            <div class="proto-meter">
+              <div class="meter-row"><span>Скорость до 500+ Мбит/с</span><span class="mono">18–28 мс</span></div>
+              <div class="meter-track"><div class="meter-fill" style="width:98%"></div></div>
+            </div>
+          </article>
+
+          <article class="proto-card reveal-on-scroll">
+            <div>
+              <div class="proto-head">
+                <span class="proto-port mono">TCP 2053</span>
+                <span class="mono" style="font-size:0.75rem; color:var(--text-secondary);">Anti-DPI</span>
+              </div>
+              <h3 class="proto-name">VLESS SplitHTTP (xhttp)</h3>
+              <p class="proto-desc">Разделение входящего и исходящего потоков под вид обычного HTTP/2. Пробивает самые жёсткие фильтры и корпоративные сети.</p>
+            </div>
+            <div class="proto-meter">
+              <div class="meter-row"><span>Скорость до 350+ Мбит/с</span><span class="mono">35–45 мс</span></div>
+              <div class="meter-track"><div class="meter-fill" style="width:80%"></div></div>
+            </div>
+          </article>
+
+          <article class="proto-card reveal-on-scroll">
+            <div>
+              <div class="proto-head">
+                <span class="proto-port mono">TCP 8443</span>
+                <span class="mono" style="font-size:0.75rem; color:var(--text-secondary);">Стабильный</span>
+              </div>
+              <h3 class="proto-name">VLESS Reality gRPC</h3>
+              <p class="proto-desc">Мультиплексированный поток поверх HTTP/2. Устойчиво держит соединение в метро и при слабом мобильном сигнале.</p>
+            </div>
+            <div class="proto-meter">
+              <div class="meter-row"><span>Скорость до 450+ Мбит/с</span><span class="mono">30–40 мс</span></div>
+              <div class="meter-track"><div class="meter-fill" style="width:88%"></div></div>
+            </div>
+          </article>
+
+          <article class="proto-card reveal-on-scroll">
+            <div>
+              <div class="proto-head">
+                <span class="proto-port mono">TCP/UDP 2088</span>
+                <span class="mono" style="font-size:0.75rem; color:var(--text-secondary);">Резерв</span>
+              </div>
+              <h3 class="proto-name">Shadowsocks-2022</h3>
+              <p class="proto-desc">Современный шифрованный протокол на базе BLAKE3 и AES-128-GCM. Лёгкий резервный канал для любых клиентов и роутеров.</p>
+            </div>
+            <div class="proto-meter">
+              <div class="meter-row"><span>Скорость до 400+ Мбит/с</span><span class="mono">30–38 мс</span></div>
+              <div class="meter-track"><div class="meter-fill" style="width:85%"></div></div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- How It Works -->
+    <section class="section" id="how-it-works">
+      <div class="container">
+        <header class="section-header reveal-on-scroll">
+          <span class="eyebrow">Быстрый старт</span>
+          <h2 class="section-title">От покупки сервера до готового VPN — 3 шага</h2>
+          <p class="section-lead">
+            Никакого Linux-опыта не требуется. Подойдёт практически любой дешёвый VPS на Ubuntu 22.04/24.04 или Debian 11/12 (от 1 vCPU и 512 МБ RAM).
+          </p>
+        </header>
+
+        <div class="steps-grid">
+          <article class="bento-card step-card reveal-on-scroll">
+            <span class="step-num mono">1</span>
+            <h3 class="card-title">Скачайте Votex на Windows</h3>
+            <p class="card-text">
+              Запустите автономный файл <code class="mono">votex.exe</code>. Программа не требует установки в систему, весит около 17 МБ и запускается сразу.
+            </p>
+          </article>
+
+          <article class="bento-card step-card reveal-on-scroll">
+            <span class="step-num mono">2</span>
+            <h3 class="card-title">Введите IP и пароль VPS</h3>
+            <p class="card-text">
+              Укажите IP-адрес купленного сервера и пароль root, который приходит на почту от хостера. Нажмите «Настроить и защитить сервер».
+            </p>
+          </article>
+
+          <article class="bento-card step-card reveal-on-scroll">
+            <span class="step-num mono">3</span>
+            <h3 class="card-title">Отсканируйте QR-код</h3>
+            <p class="card-text">
+              Через 2–3 минуты скопируйте единую ссылку или отсканируйте QR-код в приложении-клиенте на телефоне или компьютере — всё уже настроено.
+            </p>
+          </article>
+        </div>
+
+        <div class="bento-card clients-strip reveal-on-scroll">
+          <div>
+            <strong style="display:block;">Совместимость со всеми популярными клиентами</strong>
+            <span style="font-size:0.86rem; color:var(--text-dim);">Одна подписка работает одновременно на смартфоне, ноутбуке и у ваших друзей</span>
+          </div>
+          <div class="client-tags">
+            <span class="client-tag">iOS / macOS: Happ, Streisand</span>
+            <span class="client-tag">Android: Happ, v2rayNG, NekoBox</span>
+            <span class="client-tag">Windows: Happ, v2rayN, sing-box</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="section" id="faq">
+      <div class="container">
+        <header class="section-header reveal-on-scroll">
+          <span class="eyebrow">Вопросы и ответы</span>
+          <h2 class="section-title">Частые вопросы перед запуском</h2>
+        </header>
+
+        <div class="faq-list">
+          <div class="faq-item reveal-on-scroll">
+            <button class="faq-trigger" type="button" aria-expanded="true" aria-controls="faq-1">
+              <span>Нужно ли мне разбираться в Linux или программировании?</span>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="faq-panel is-open" id="faq-1">
+              <div class="faq-panel-inner">
+                <p class="faq-answer">
+                  Нет. Достаточно арендовать самый недорогой VPS в Европе на Ubuntu или Debian и вставить его IP и пароль в окно Votex. Все команды, сертификаты, фаервол и ключи программа настроит автоматически.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="faq-item reveal-on-scroll">
+            <button class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-2">
+              <span>Почему нужно покупать собственный VPS, если есть готовые VPN?</span>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="faq-panel" id="faq-2">
+              <div class="faq-panel-inner">
+                <p class="faq-answer">
+                  На массовых VPN-сервисах тысячи пользователей сидят на одном IP, из-за чего падает скорость, Google постоянно просит капчу, а сами сервисы быстро блокируются. Личный VPS за 150–300 рублей в месяц принадлежит только вам, выдаёт полную ширину канала и подключает всю семью без ограничений по трафику.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="faq-item reveal-on-scroll">
+            <button class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-3">
+              <span>Будут ли работать российские банки, Госуслуги и маркетплейсы с включённым VPN?</span>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="faq-panel" id="faq-3">
+              <div class="faq-panel-inner">
+                <p class="faq-answer">
+                  Да. В подписку встроена умная маршрутизация (Smart Routing): весь российский трафик (.ru, .su, Сбербанк, Т-Банк, Госуслуги, Ozon, Wildberries, Яндекс) идёт напрямую через вашего провайдера без захода на зарубежный сервер.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="faq-item reveal-on-scroll">
+            <button class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-4">
+              <span>Безопасно ли вводить пароль от сервера в приложение?</span>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="faq-panel" id="faq-4">
+              <div class="faq-panel-inner">
+                <p class="faq-answer">
+                  Votex полностью открыт (лицензия MIT) и не имеет собственного бэкенда — приложение общается напрямую только с вашим сервером по SSH и шифрует локальные данные алгоритмом AES-256-GCM в Windows Credential Manager.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Download CTA -->
+    <section class="section">
+      <div class="container">
+        <div class="bento-card cta-banner reveal-on-scroll">
+          <div>
+            <span class="eyebrow">Готово к запуску</span>
+            <h2 class="section-title" style="margin-bottom:0.4rem;">Разверните свой быстрый VPN за пару минут</h2>
+            <p class="section-lead">Бесплатно, без подписок, с открытым исходным кодом на GitHub.</p>
+          </div>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="https://github.com/Yabl1ch/Votex/releases/latest/download/votex.exe">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              <span>Скачать votex.exe</span>
+            </a>
+            <a class="btn btn-secondary" id="portable-download-btn" href="https://github.com/Yabl1ch/Votex/releases/latest/download/Votex_1.0.1_portable.zip">
+              <span>Портативный ZIP</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Votex</strong> — Open Source Anti-Censorship VPN Orchestrator (MIT License)
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/Yabl1ch/Votex" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://github.com/Yabl1ch/Votex/releases/latest" target="_blank" rel="noreferrer">Релизы</a>
+        <a href="https://github.com/Yabl1ch/Votex/issues" target="_blank" rel="noreferrer">Сообщить о проблеме</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
