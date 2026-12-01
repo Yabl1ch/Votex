@@ -821,6 +821,8 @@ def build_json_array_subscription(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
     }
     if pinned_sha:
         hy_tls["pinnedPeerCertSha256"] = pinned_sha
+    else:
+        hy_tls["allowInsecure"] = True
 
     hy2_ob = {
         "tag": "proxy",
@@ -936,6 +938,19 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
     """HTTP Request Handler for Votex subscription endpoint."""
 
     server_config: Dict[str, Any] = {}
+    config_path: Optional[str] = None
+    config_mtime: Optional[float] = None
+
+    def _get_active_config(self) -> Dict[str, Any]:
+        if self.config_path and os.path.exists(self.config_path):
+            try:
+                mtime = os.path.getmtime(self.config_path)
+                if self.config_mtime != mtime or not VotexSubHandler.server_config:
+                    VotexSubHandler.server_config = load_server_config(self.config_path)
+                    VotexSubHandler.config_mtime = mtime
+            except OSError:
+                pass
+        return self.server_config or load_server_config()
 
     def do_OPTIONS(self) -> None:
         self.send_response(204)
@@ -953,8 +968,8 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
 
     def _handle_request(self, head_only: bool = False) -> None:
         try:
-            cfg = self.server_config or load_server_config()
-            token = cfg.get("subscription_token", "")
+            cfg = self._get_active_config()
+            token = str(cfg.get("subscription_token", "")).strip()
 
             parsed = urllib.parse.urlparse(self.path)
             clean_path = parsed.path.rstrip("/")
@@ -966,6 +981,15 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.send_header("Connection", "close")
                 self.end_headers()
+                return
+
+            if not token:
+                self.send_response(404)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(b"Not Found")
                 return
 
             # Live system stats endpoint for Dashboard
@@ -1063,17 +1087,26 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
         return
 
 
+class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 def run_server(config_path: str = DEFAULT_CONFIG_PATH) -> None:
     """Start standalone subscription HTTP daemon."""
     cfg = load_server_config(config_path)
     port = cfg.get("port", DEFAULT_PORT)
     token = cfg.get("subscription_token", "")
 
+    VotexSubHandler.config_path = config_path
     VotexSubHandler.server_config = cfg
+    try:
+        if os.path.exists(config_path):
+            VotexSubHandler.config_mtime = os.path.getmtime(config_path)
+    except OSError:
+        VotexSubHandler.config_mtime = None
 
-    # Allow port reuse
-    socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("0.0.0.0", port), VotexSubHandler) as httpd:
+    with ThreadingHTTPServer(("0.0.0.0", port), VotexSubHandler) as httpd:
         sys.stdout.write(
             f"Votex Subscription Microservice running on 0.0.0.0:{port}\n"
             f"Endpoint: /sub/{token}\n"

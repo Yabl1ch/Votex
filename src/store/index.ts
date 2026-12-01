@@ -63,10 +63,15 @@ export interface AppState {
   saveVpsToVault: (record: VaultRecord) => Promise<boolean>;
   clearSavedVps: () => Promise<boolean>;
   quickPing: (host?: string, port?: number) => Promise<number>;
-  fetchLiveMetrics: (host?: string, token?: string) => Promise<ServerMetrics | null>;
-  regenerateToken: () => Promise<string>;
+  fetchLiveMetrics: (host?: string, token?: string, port?: number) => Promise<ServerMetrics | null>;
+  regenerateToken: (passwordOverride?: string) => Promise<string>;
   rotateServerKeysAction: (passwordOverride?: string) => Promise<string>;
-  restoreSubscriptionAction: (passwordOverride?: string) => Promise<boolean>;
+  restoreSubscriptionAction: (
+    passwordOverride?: string,
+    hostOverride?: string,
+    portOverride?: number,
+    usernameOverride?: string
+  ) => Promise<boolean>;
   restartServiceAction: (service: string) => Promise<string>;
   rebootServerAction: () => Promise<string>;
 
@@ -299,9 +304,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             server_ip: record.host,
             subscription_url: record.subscription_url,
             subscription_token: record.subscription_token,
-            uuid: "vault-synced",
-            reality_public_key: "",
-            short_id: "",
+            uuid: record.client_uuid || "vault-synced",
+            reality_public_key: record.reality_public_key || "",
+            short_id: record.short_id || "",
+            reality_sni: record.sni_domain || "addons.mozilla.org",
             benchmark: {
               latency_ms: 0,
               speed_mbps: 0,
@@ -317,13 +323,13 @@ export const useAppStore = create<AppState>((set, get) => ({
               tcp_bbr: true,
               fail2ban: true,
               ufw: true,
-              allowed_ports: [record.port, 18080],
+              allowed_ports: [record.port, 20443, 2053, 8443, 443, 2083, 2088, 18080],
             },
           },
           isConnected: true,
         }));
         // Fetch live metrics and ping in background
-        get().fetchLiveMetrics(record.host, record.subscription_token);
+        get().fetchLiveMetrics(record.host, record.subscription_token, record.port);
         get().quickPing(record.host, record.port);
         return record;
       } else {
@@ -396,23 +402,25 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  fetchLiveMetrics: async (host?: string, token?: string) => {
+  fetchLiveMetrics: async (host?: string, token?: string, port?: number) => {
     const targetHost = (host || get().vpsConfig.host || get().report?.server_ip || "").trim();
     if (!targetHost) {
       set({ metrics: null, latency: null, isConnected: false });
       return null;
     }
+    const targetPort = port || get().vpsConfig.port || 22;
     const targetToken = token || get().report?.subscription_token || "";
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<ServerMetrics>("fetch_server_metrics", {
         host: targetHost,
+        port: targetPort,
         token: targetToken || null,
       });
       set({
         metrics: result,
         isConnected: result.is_reachable,
-        latency: result.latency_ms ?? get().latency,
+        latency: result.is_reachable ? (result.latency_ms ?? get().latency) : null,
       });
       if (result.latency_ms) {
         get().appendPingHistory(result.latency_ms);
@@ -424,47 +432,40 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  regenerateToken: async () => {
-    let newToken = "";
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      newToken = await invoke<string>("regenerate_subscription_token");
-    } catch {
-      // Browser crypto fallback: 32 hex chars
-      const bytes = new Uint8Array(16);
-      window.crypto.getRandomValues(bytes);
-      newToken = Array.from(bytes)
-        .map((b) => b.toString(16).padStart(2, "0"))
-        .join("");
+  regenerateToken: async (passwordOverride?: string) => {
+    const host = (get().vpsConfig.host || get().report?.server_ip || "").trim();
+    const port = get().vpsConfig.port || 22;
+    const username = get().vpsConfig.username || "root";
+    const password = passwordOverride || get().vpsConfig.password;
+
+    if (!host) {
+      throw new Error("Не указан IP-адрес сервера");
+    }
+    if (!password) {
+      throw new Error("Для обновления токена на сервере требуется пароль SSH");
     }
 
-    const currentReport = get().report;
-    const ip = (currentReport?.server_ip || get().vpsConfig.host || "").trim();
-    if (!ip) return "";
-    const newUrl = `http://${ip}:18080/sub/${newToken}`;
+    const { invoke } = await import("@tauri-apps/api/core");
+    const updatedReport = await invoke<VotexReport>("regenerate_server_token", {
+      host,
+      port,
+      username,
+      password,
+    });
 
-    if (currentReport) {
-      const updatedReport: VotexReport = {
-        ...currentReport,
-        subscription_token: newToken,
-        subscription_url: newUrl,
-      };
-      set({ report: updatedReport });
+    set({
+      report: updatedReport,
+      isConnected: true,
+      vpsConfig: {
+        ...get().vpsConfig,
+        host: updatedReport.server_ip,
+        port,
+        username,
+        password,
+      },
+    });
 
-      // Save to Vault if auto-save is enabled
-      if (get().autoSaveVault) {
-        await get().saveVpsToVault({
-          host: ip,
-          port: get().vpsConfig.port || 22,
-          username: get().vpsConfig.username || "root",
-          subscription_token: newToken,
-          subscription_url: newUrl,
-          updated_at: new Date().toISOString(),
-        });
-      }
-    }
-
-    return newToken;
+    return updatedReport.subscription_token;
   },
 
   rotateServerKeysAction: async (passwordOverride?: string) => {
@@ -487,14 +488,25 @@ export const useAppStore = create<AppState>((set, get) => ({
       username,
       password,
     });
+    set({
+      vpsConfig: {
+        ...get().vpsConfig,
+        password,
+      },
+    });
     await get().loadSavedVpsFromVault();
     return newUrl;
   },
 
-  restoreSubscriptionAction: async (passwordOverride?: string) => {
-    const host = (get().vpsConfig.host || get().report?.server_ip || "").trim();
-    const port = get().vpsConfig.port || 22;
-    const username = get().vpsConfig.username || "root";
+  restoreSubscriptionAction: async (
+    passwordOverride?: string,
+    hostOverride?: string,
+    portOverride?: number,
+    usernameOverride?: string
+  ) => {
+    const host = (hostOverride || get().vpsConfig.host || get().report?.server_ip || "").trim();
+    const port = portOverride || get().vpsConfig.port || 22;
+    const username = (usernameOverride || get().vpsConfig.username || "root").trim() || "root";
     const password = passwordOverride || get().vpsConfig.password;
 
     if (!host) {
@@ -525,7 +537,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     // Also fetch live metrics & quick ping
-    get().fetchLiveMetrics(restoredReport.server_ip, restoredReport.subscription_token);
+    get().fetchLiveMetrics(restoredReport.server_ip, restoredReport.subscription_token, port);
     get().quickPing(restoredReport.server_ip, port);
 
     return true;

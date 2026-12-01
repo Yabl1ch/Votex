@@ -117,6 +117,136 @@ impl<'a> Drop for ProvisioningGuard<'a> {
     }
 }
 
+pub fn ssh_client_config(inactivity_secs: u64) -> Arc<russh::client::Config> {
+    Arc::new(russh::client::Config {
+        inactivity_timeout: Some(Duration::from_secs(inactivity_secs)),
+        keepalive_interval: Some(Duration::from_secs(15)),
+        keepalive_max: 8,
+        ..Default::default()
+    })
+}
+
+pub struct LineBuffer {
+    buf: Vec<u8>,
+    prefix: &'static str,
+}
+
+impl LineBuffer {
+    pub fn new(prefix: &'static str) -> Self {
+        Self {
+            buf: Vec::new(),
+            prefix,
+        }
+    }
+
+    pub fn push_bytes(&mut self, bytes: &[u8]) -> Vec<String> {
+        self.buf.extend_from_slice(bytes);
+        let mut lines = Vec::new();
+        while let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
+            let mut line_bytes: Vec<u8> = self.buf.drain(..=pos).collect();
+            if line_bytes.last() == Some(&b'\n') {
+                line_bytes.pop();
+            }
+            if line_bytes.last() == Some(&b'\r') {
+                line_bytes.pop();
+            }
+            let decoded = String::from_utf8_lossy(&line_bytes);
+            if self.prefix.is_empty() {
+                lines.push(decoded.into_owned());
+            } else {
+                lines.push(format!("{}{}", self.prefix, decoded));
+            }
+        }
+        lines
+    }
+
+    pub fn flush(&mut self) -> Option<String> {
+        if self.buf.is_empty() {
+            return None;
+        }
+        if self.buf.last() == Some(&b'\r') {
+            self.buf.pop();
+        }
+        let decoded = String::from_utf8_lossy(&self.buf).into_owned();
+        self.buf.clear();
+        if self.prefix.is_empty() {
+            Some(decoded)
+        } else {
+            Some(format!("{}{}", self.prefix, decoded))
+        }
+    }
+}
+
+macro_rules! read_channel_to_completion {
+    ($channel:expr, $emit_log:expr) => {{
+        let mut raw_bytes: Vec<u8> = Vec::new();
+        let mut exit_code: Option<u32> = None;
+        let mut eof_seen = false;
+        let mut stdout_lines = LineBuffer::new("");
+        let mut stderr_lines = LineBuffer::new("[STDERR] ");
+
+        loop {
+            let next_msg = if eof_seen {
+                match timeout(Duration::from_secs(5), $channel.wait()).await {
+                    Ok(opt) => opt,
+                    Err(_) => break,
+                }
+            } else {
+                $channel.wait().await
+            };
+
+            let Some(msg) = next_msg else {
+                break;
+            };
+
+            match msg {
+                russh::ChannelMsg::Data { ref data } => {
+                    raw_bytes.extend_from_slice(data);
+                    if let Some(ref emit) = $emit_log {
+                        for line in stdout_lines.push_bytes(data) {
+                            emit(line);
+                        }
+                    }
+                }
+                russh::ChannelMsg::ExtendedData { ref data, .. } => {
+                    raw_bytes.extend_from_slice(data);
+                    if let Some(ref emit) = $emit_log {
+                        for line in stderr_lines.push_bytes(data) {
+                            emit(line);
+                        }
+                    }
+                }
+                russh::ChannelMsg::ExitStatus { exit_status } => {
+                    exit_code = Some(exit_status);
+                    if exit_status != 0 {
+                        if let Some(ref emit) = $emit_log {
+                            emit(format!("[ERROR] Скрипт завершился с кодом ошибки: {}", exit_status));
+                        }
+                    }
+                }
+                russh::ChannelMsg::Eof => {
+                    eof_seen = true;
+                }
+                russh::ChannelMsg::Close => {
+                    break;
+                }
+                _ => {}
+            }
+        }
+
+        if let Some(ref emit) = $emit_log {
+            if let Some(line) = stdout_lines.flush() {
+                emit(line);
+            }
+            if let Some(line) = stderr_lines.flush() {
+                emit(line);
+            }
+        }
+
+        (String::from_utf8_lossy(&raw_bytes).into_owned(), exit_code)
+    }};
+}
+
 pub async fn authenticate_ssh_with_fallback(
     session: &mut russh::client::Handle<StrictHostKeyVerifier>,
     username: &str,
@@ -140,6 +270,25 @@ pub async fn authenticate_ssh_with_fallback(
             None
         }
     };
+
+    if let Some(ref methods) = remaining_after_password {
+        let methods_str = format!("{:?}", methods);
+        if methods.is_empty() {
+            return Err("Ошибка аутентификации SSH: неверный логин или пароль".to_string());
+        }
+        if methods_str.contains("PublicKey")
+            && !methods_str.contains("Password")
+            && !methods_str.contains("KeyboardInteractive")
+        {
+            return Err(
+                "Сервер отклонил вход по паролю: на этом VPS разрешена авторизация только по SSH-ключу (PasswordAuthentication no)."
+                    .to_string(),
+            );
+        }
+        if !methods_str.contains("KeyboardInteractive") {
+            return Err("Ошибка аутентификации SSH: неверный логин или пароль".to_string());
+        }
+    }
 
     // 2. Fallback to "keyboard-interactive" (PAM / Debian 12+ / Ubuntu 24.04 / some VPS hosters)
     let kbd_res = timeout(
@@ -285,7 +434,7 @@ pub async fn connect_ssh_with_retry(
 
 pub fn extract_json_report(full_log: &str) -> Result<VotexReport, String> {
     let start_idx = full_log
-        .find(START_MARKER)
+        .rfind(START_MARKER)
         .ok_or_else(|| "Маркер начала отчета VOTEX_JSON_REPORT_START не найден в терминале".to_string())?;
 
     let after_start = &full_log[start_idx + START_MARKER.len()..];
@@ -342,10 +491,7 @@ pub async fn run_provisioning(
 
     emit_log(format!("[1/7] Установка защищенного SSH-соединения с {}:{}...", host, port));
 
-    let config = Arc::new(russh::client::Config {
-        inactivity_timeout: Some(Duration::from_secs(300)),
-        ..Default::default()
-    });
+    let config = ssh_client_config(300);
 
     let detected_fingerprint = Arc::new(Mutex::new(None));
     let verification_error = Arc::new(Mutex::new(None));
@@ -405,48 +551,29 @@ pub async fn run_provisioning(
     let clean_script = EMBEDDED_INSTALL_SCRIPT.replace("\r\n", "\n").replace('\r', "\n");
     let script_bytes = clean_script.into_bytes();
 
-    channel
-        .data(&script_bytes[..])
-        .await
-        .map_err(|e| format!("Ошибка передачи скрипта развертывания по SSH: {}", e))?;
+    for chunk in script_bytes.chunks(16384) {
+        channel
+            .data(chunk)
+            .await
+            .map_err(|e| format!("Ошибка передачи скрипта развертывания по SSH: {}", e))?;
+    }
 
     channel
         .eof()
         .await
         .map_err(|e| format!("Ошибка фиксации потока ввода SSH: {}", e))?;
 
-    let mut accumulated_log = String::new();
-    let mut exit_code: Option<u32> = None;
-
     let mut channel = channel;
-    while let Some(msg) = channel.wait().await {
-        match msg {
-            russh::ChannelMsg::Data { ref data } => {
-                let text = String::from_utf8_lossy(data).to_string();
-                accumulated_log.push_str(&text);
-                for line in text.lines() {
-                    emit_log(line.to_string());
-                }
-            }
-            russh::ChannelMsg::ExtendedData { ref data, .. } => {
-                let text = String::from_utf8_lossy(data).to_string();
-                accumulated_log.push_str(&text);
-                for line in text.lines() {
-                    emit_log(format!("[STDERR] {}", line));
-                }
-            }
-            russh::ChannelMsg::ExitStatus { exit_status } => {
-                exit_code = Some(exit_status);
-                if exit_status != 0 {
-                    emit_log(format!("[ERROR] Скрипт завершился с кодом ошибки: {}", exit_status));
-                }
-            }
-            russh::ChannelMsg::Eof | russh::ChannelMsg::Close => {
-                break;
-            }
-            _ => {}
-        }
-    }
+    let emit_opt: Option<&(dyn Fn(String) + Send + Sync)> = Some(&emit_log);
+    let (accumulated_log, exit_code) = read_channel_to_completion!(channel, emit_opt);
+
+    let _ = session
+        .disconnect(
+            russh::Disconnect::ByApplication,
+            "Provisioning finished".to_string(),
+            "en".to_string(),
+        )
+        .await;
 
     if let Ok(mut in_progress) = state.is_provisioning.lock() {
         *in_progress = false;
@@ -521,10 +648,7 @@ pub async fn rotate_server_keys(
 
     emit_log(format!("[KEY-ROTATION] Подключение к {}:{} для безопасной ротации ключей...", host, port));
 
-    let config = Arc::new(russh::client::Config {
-        inactivity_timeout: Some(Duration::from_secs(60)),
-        ..Default::default()
-    });
+    let config = ssh_client_config(60);
 
     let detected_fingerprint = Arc::new(Mutex::new(None));
     let verification_error = Arc::new(Mutex::new(None));
@@ -661,25 +785,20 @@ echo "REALITY_SNI:${REALITY_SNI}"
         .await
         .map_err(|e| format!("Ошибка выполнения ротации ключей на сервере: {}", e))?;
 
-    let mut output = String::new();
-    while let Some(msg) = channel.wait().await {
-        match msg {
-            russh::ChannelMsg::Data { ref data } => {
-                let text = String::from_utf8_lossy(data).to_string();
-                output.push_str(&text);
-                for line in text.lines() {
-                    emit_log(line.to_string());
-                }
-            }
-            russh::ChannelMsg::ExtendedData { ref data, .. } => {
-                let text = String::from_utf8_lossy(data).to_string();
-                output.push_str(&text);
-                for line in text.lines() {
-                    emit_log(format!("[STDERR] {}", line));
-                }
-            }
-            russh::ChannelMsg::Eof | russh::ChannelMsg::Close => break,
-            _ => {}
+    let emit_opt: Option<&(dyn Fn(String) + Send + Sync)> = Some(&emit_log);
+    let (output, rotation_exit_code) = read_channel_to_completion!(channel, emit_opt);
+
+    let _ = session
+        .disconnect(
+            russh::Disconnect::ByApplication,
+            "Key rotation finished".to_string(),
+            "en".to_string(),
+        )
+        .await;
+
+    if let Some(code) = rotation_exit_code {
+        if code != 0 {
+            return Err(format!("Ротация ключей завершилась с ошибкой (код {}).", code));
         }
     }
 
@@ -726,12 +845,14 @@ echo "REALITY_SNI:${REALITY_SNI}"
             subscription_url: new_url.clone(),
             updated_at: chrono::Utc::now().to_rfc3339(),
             host_key_fingerprint: detected_fp,
-            sni_domain: if sni.is_empty() { None } else { Some(sni) },
+            sni_domain: if sni.is_empty() { None } else { Some(sni.clone()) },
             client_uuid: if new_uuid.is_empty() { None } else { Some(new_uuid.clone()) },
             reality_public_key: if new_pubkey.is_empty() { None } else { Some(new_pubkey.clone()) },
             short_id: if new_short_id.is_empty() { None } else { Some(new_short_id.clone()) },
         };
-        let _ = vault.save_record(&vault_record);
+        if let Err(e) = vault.save_record(&vault_record) {
+            emit_log(format!("[WARN] Не удалось обновить Vault после ротации ключей: {}", e));
+        }
     }
 
     // Update Report in state if present
@@ -747,6 +868,9 @@ echo "REALITY_SNI:${REALITY_SNI}"
             }
             if !new_uuid.is_empty() {
                 rep.uuid = new_uuid;
+            }
+            if !sni.is_empty() {
+                rep.reality_sni = Some(sni);
             }
         }
     }
@@ -958,10 +1082,7 @@ pub async fn restore_subscription_from_server(
         host, port
     ));
 
-    let config = Arc::new(russh::client::Config {
-        inactivity_timeout: Some(Duration::from_secs(30)),
-        ..Default::default()
-    });
+    let config = ssh_client_config(30);
 
     let detected_fingerprint = Arc::new(Mutex::new(None));
     let verification_error = Arc::new(Mutex::new(None));
@@ -1026,21 +1147,16 @@ fi
         .await
         .map_err(|e| format!("Ошибка отправки команды чтения конфигурации по SSH: {}", e))?;
 
-    let mut output = String::new();
-    while let Some(msg) = channel.wait().await {
-        match msg {
-            russh::ChannelMsg::Data { ref data } => {
-                let text = String::from_utf8_lossy(data).to_string();
-                output.push_str(&text);
-            }
-            russh::ChannelMsg::ExtendedData { ref data, .. } => {
-                let text = String::from_utf8_lossy(data).to_string();
-                output.push_str(&text);
-            }
-            russh::ChannelMsg::Eof | russh::ChannelMsg::Close => break,
-            _ => {}
-        }
-    }
+    let no_emit: Option<&(dyn Fn(String) + Send + Sync)> = None;
+    let (output, _) = read_channel_to_completion!(channel, no_emit);
+
+    let _ = session
+        .disconnect(
+            russh::Disconnect::ByApplication,
+            "Restore finished".to_string(),
+            "en".to_string(),
+        )
+        .await;
 
     let report = parse_server_config_to_report(&output, &host, port)?;
 
@@ -1073,6 +1189,178 @@ fi
 
     emit_log(format!(
         "[RESTORE] Восстановление завершено! Ссылка на подписку: {}",
+        report.subscription_url
+    ));
+
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn regenerate_server_token(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    host: String,
+    port: u16,
+    username: String,
+    password: Option<String>,
+) -> Result<VotexReport, String> {
+    let host = host.trim().to_string();
+    if host.is_empty() {
+        return Err("Адрес хоста сервера не может быть пустым".to_string());
+    }
+    let username = if username.trim().is_empty() {
+        "root".to_string()
+    } else {
+        username.trim().to_string()
+    };
+    let password = password.unwrap_or_default();
+    if password.is_empty() {
+        return Err("Пароль для подключения по SSH не может быть пустым".to_string());
+    }
+
+    let emit_log = |msg: String| {
+        let _ = app.emit("ssh-log", msg);
+    };
+
+    emit_log(format!(
+        "[TOKEN-REFRESH] Подключение к {}:{} для безопасного обновления токена подписки...",
+        host, port
+    ));
+
+    let config = ssh_client_config(30);
+    let detected_fingerprint = Arc::new(Mutex::new(None));
+    let verification_error = Arc::new(Mutex::new(None));
+    let is_tofu = Arc::new(Mutex::new(false));
+    let is_key_changed = Arc::new(Mutex::new(false));
+
+    let mut session = connect_ssh_with_retry(
+        config,
+        &host,
+        port,
+        20,
+        Arc::clone(&detected_fingerprint),
+        Arc::clone(&verification_error),
+        Arc::clone(&is_tofu),
+        Arc::clone(&is_key_changed),
+        Some(app.clone()),
+        &emit_log,
+    )
+    .await?;
+
+    authenticate_ssh_with_fallback(&mut session, &username, &password, &emit_log).await?;
+
+    let channel = session
+        .channel_open_session()
+        .await
+        .map_err(|e| format!("Не удалось открыть SSH-канал сессии: {}", e))?;
+
+    let refresh_cmd = r#"bash -c '
+set -euo pipefail
+CONFIG_FILE="/etc/votex/config.json"
+REPORT_FILE="/var/log/votex-report.json"
+
+if [[ ! -f "$CONFIG_FILE" ]]; then
+    echo "NO_CONFIG_FOUND"
+    exit 1
+fi
+
+NEW_TOKEN=$(openssl rand -hex 16)
+export NEW_TOKEN
+python3 - << "PY"
+import json, os
+
+cfg_path = "/etc/votex/config.json"
+rep_path = "/var/log/votex-report.json"
+new_token = os.environ["NEW_TOKEN"]
+
+with open(cfg_path, "r", encoding="utf-8") as f:
+    cfg = json.load(f)
+
+cfg["subscription_token"] = new_token
+server_ip = cfg.get("server_ip", "127.0.0.1")
+sub_port = cfg.get("port", 18080)
+new_url = f"http://{server_ip}:{sub_port}/sub/{new_token}"
+
+with open(cfg_path, "w", encoding="utf-8") as f:
+    json.dump(cfg, f, indent=2)
+
+if os.path.exists(rep_path):
+    with open(rep_path, "r", encoding="utf-8") as f:
+        rep = json.load(f)
+    rep["subscription_token"] = new_token
+    rep["subscription_url"] = new_url
+    with open(rep_path, "w", encoding="utf-8") as f:
+        json.dump(rep, f, indent=2)
+PY
+
+systemctl restart votex-subscription
+sleep 1
+if ! systemctl is-active --quiet votex-subscription; then
+    echo "SUB_SERVICE_FAILED"
+    exit 1
+fi
+
+if [[ -f "$REPORT_FILE" ]]; then
+    cat "$REPORT_FILE"
+    echo "---VOTEX-CONFIG-DELIMITER---"
+fi
+cat "$CONFIG_FILE"
+'"#;
+
+    let mut channel = channel;
+    channel
+        .exec(true, refresh_cmd)
+        .await
+        .map_err(|e| format!("Ошибка обновления токена подписки на сервере: {}", e))?;
+
+    let no_emit: Option<&(dyn Fn(String) + Send + Sync)> = None;
+    let (output, exit_code) = read_channel_to_completion!(channel, no_emit);
+
+    let _ = session
+        .disconnect(
+            russh::Disconnect::ByApplication,
+            "Token refresh finished".to_string(),
+            "en".to_string(),
+        )
+        .await;
+
+    if let Some(code) = exit_code {
+        if code != 0 {
+            return Err(format!(
+                "Обновление токена на сервере завершилось с ошибкой (код {}).",
+                code
+            ));
+        }
+    }
+
+    let report = parse_server_config_to_report(&output, &host, port)?;
+    let detected_fp = detected_fingerprint.lock().ok().and_then(|g| g.clone());
+
+    if let Ok(mut current_report) = state.current_report.lock() {
+        *current_report = Some(report.clone());
+    }
+
+    if let Ok(vault) = state.vault.lock() {
+        let vault_record = VaultRecord {
+            host: report.server_ip.clone(),
+            port,
+            username: username.clone(),
+            subscription_token: report.subscription_token.clone(),
+            subscription_url: report.subscription_url.clone(),
+            updated_at: chrono::Utc::now().to_rfc3339(),
+            host_key_fingerprint: detected_fp,
+            sni_domain: report.reality_sni.clone(),
+            client_uuid: Some(report.uuid.clone()),
+            reality_public_key: Some(report.reality_public_key.clone()),
+            short_id: Some(report.short_id.clone()),
+        };
+        if let Err(e) = vault.save_record(&vault_record) {
+            emit_log(format!("[WARN] Не удалось сохранить обновленный токен в Vault: {}", e));
+        }
+    }
+
+    emit_log(format!(
+        "[TOKEN-REFRESH] Токен на сервере обновлен! Новый URL подписки: {}",
         report.subscription_url
     ));
 
@@ -1268,4 +1556,28 @@ VOTEX_JSON_REPORT_END
         assert!(res.is_err());
     }
 
+    #[test]
+    fn test_line_buffer_handles_split_utf8_and_crlf() {
+        let mut lb = LineBuffer::new("");
+        let full = "Установка завершена\r\nСледующая строка".as_bytes();
+        // Split right in the middle of a multi-byte Cyrillic UTF-8 character
+        let split_at = 7;
+        let first = lb.push_bytes(&full[..split_at]);
+        assert!(first.is_empty());
+
+        let second = lb.push_bytes(&full[split_at..]);
+        assert_eq!(second, vec!["Установка завершена".to_string()]);
+
+        let flushed = lb.flush();
+        assert_eq!(flushed, Some("Следующая строка".to_string()));
+        assert_eq!(lb.flush(), None);
+    }
+
+    #[test]
+    fn test_ssh_client_config_has_keepalive() {
+        let cfg = ssh_client_config(120);
+        assert_eq!(cfg.inactivity_timeout, Some(Duration::from_secs(120)));
+        assert_eq!(cfg.keepalive_interval, Some(Duration::from_secs(15)));
+        assert_eq!(cfg.keepalive_max, 8);
+    }
 }

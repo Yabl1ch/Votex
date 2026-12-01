@@ -24,22 +24,41 @@ pub async fn run_quick_ping(host: String, port: Option<u16>) -> Result<u64, Stri
 }
 
 #[tauri::command]
-pub async fn run_speed_test(host: Option<String>) -> Result<SpeedTestResult, String> {
-    // 1. Measure real handshake ping to target VPS or fallback Cloudflare
+pub async fn run_speed_test(host: Option<String>, port: Option<u16>) -> Result<SpeedTestResult, String> {
+    // 1. Measure real handshake ping to target VPS (SSH port or VPN/sub fallback) or Cloudflare
     let target_host = host.unwrap_or_default().trim().to_string();
-    let ping_target = if target_host.is_empty() {
-        "1.1.1.1:443".to_string()
-    } else {
-        format!("{}:22", target_host)
-    };
+    let target_port = port.unwrap_or(22);
 
-    let ping_start = Instant::now();
-    let ping_ms = match timeout(Duration::from_secs(3), TcpStream::connect(&ping_target)).await {
-        Ok(Ok(_)) => ping_start.elapsed().as_millis() as u64,
-        _ => match timeout(Duration::from_secs(3), TcpStream::connect("1.1.1.1:443")).await {
+    let ping_ms = if target_host.is_empty() {
+        let ping_start = Instant::now();
+        match timeout(Duration::from_secs(3), TcpStream::connect("1.1.1.1:443")).await {
             Ok(Ok(_)) => ping_start.elapsed().as_millis() as u64,
             _ => 28,
-        },
+        }
+    } else {
+        let candidates = [
+            format!("{}:{}", target_host, target_port),
+            format!("{}:20443", target_host),
+            format!("{}:18080", target_host),
+        ];
+        let mut measured = None;
+        for addr in &candidates {
+            let ping_start = Instant::now();
+            if let Ok(Ok(_)) = timeout(Duration::from_secs(2), TcpStream::connect(addr)).await {
+                measured = Some(ping_start.elapsed().as_millis() as u64);
+                break;
+            }
+        }
+        match measured {
+            Some(ms) => ms,
+            None => {
+                let ping_start = Instant::now();
+                match timeout(Duration::from_secs(3), TcpStream::connect("1.1.1.1:443")).await {
+                    Ok(Ok(_)) => ping_start.elapsed().as_millis() as u64,
+                    _ => 28,
+                }
+            }
+        }
     };
 
     // 2. Measure real bandwidth download speed via Cloudflare CDN (10MB test payload)

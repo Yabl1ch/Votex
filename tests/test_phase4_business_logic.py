@@ -210,8 +210,12 @@ class TestPhase4BusinessLogic(unittest.TestCase):
         with open(lib_rs_path, "r", encoding="utf-8") as f:
             lib_content = f.read()
         self.assertIn("restore_subscription_from_server", lib_content)
+        self.assertIn("regenerate_server_token", lib_content)
         self.assertIn("open_external_url", lib_content)
         self.assertIn("get_app_build_info", lib_content)
+
+        # Token refresh syncs with VPS over SSH
+        self.assertIn("regenerate_server_token", store_content)
 
     def test_update_checker_and_external_opener(self):
         """Ensure SettingsPage checks SHA-256/Semver and opens URLs via Tauri command."""

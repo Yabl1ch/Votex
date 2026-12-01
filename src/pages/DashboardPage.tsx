@@ -43,10 +43,11 @@ export const DashboardPage: React.FC = () => {
   // Initial live telemetry poll on mount
   useEffect(() => {
     if (serverIp) {
-      fetchLiveMetrics(serverIp, report?.subscription_token);
-      quickPing(serverIp, vpsConfig.port || 22);
+      const port = vpsConfig.port || 22;
+      fetchLiveMetrics(serverIp, report?.subscription_token, port);
+      quickPing(serverIp, port);
     }
-  }, [serverIp, report?.subscription_token]);
+  }, [serverIp, report?.subscription_token, vpsConfig.port]);
 
   const handleCopyLink = async () => {
     if (!subUrl) {
@@ -66,9 +67,10 @@ export const DashboardPage: React.FC = () => {
     if (!serverIp) return;
     setIsRefreshing(true);
     try {
+      const port = vpsConfig.port || 22;
       await Promise.all([
-        quickPing(serverIp, vpsConfig.port || 22),
-        fetchLiveMetrics(serverIp, report?.subscription_token),
+        quickPing(serverIp, port),
+        fetchLiveMetrics(serverIp, report?.subscription_token, port),
       ]);
     } finally {
       setIsRefreshing(false);
@@ -330,7 +332,7 @@ export const DashboardPage: React.FC = () => {
               <h4 className="text-xs font-bold text-[#ECFDF5]">VLESS Reality</h4>
               <p className="text-[11px] text-[#A7F3D0]/70 mt-0.5">Vision TLS-маскировка</p>
               <div className="mt-3 pt-2 border-t border-[rgba(74,222,128,0.1)] flex items-center justify-between text-[11px] font-mono">
-                <span className="text-[#6EE7B7]">addons.mozilla.org</span>
+                <span className="text-[#6EE7B7] truncate">{report?.reality_sni || "addons.mozilla.org"}</span>
                 <span className={`font-bold ${hasVps ? "text-[#4ADE80]" : "text-zinc-500"}`}>
                   {hasVps && visionLatency ? `~${visionLatency} мс` : "0 мс"}
                 </span>

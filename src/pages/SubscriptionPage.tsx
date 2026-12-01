@@ -6,6 +6,7 @@ import {
   RefreshCw,
   QrCode,
   CheckCircle2,
+  AlertTriangle,
   Smartphone,
   Plus,
   ShieldCheck,
@@ -25,19 +26,19 @@ export const SubscriptionPage: React.FC = () => {
     rotateServerKeysAction,
     restoreSubscriptionAction,
     vpsConfig,
-    setVpsConfig,
   } = useAppStore();
   const [copiedLink, setCopiedLink] = useState(false);
   const [tokenRegenerating, setTokenRegenerating] = useState(false);
   const [keyRotating, setKeyRotating] = useState(false);
   const [restoring, setRestoring] = useState(false);
-  const [tokenFeedback, setTokenFeedback] = useState<string | null>(null);
+  const [tokenFeedback, setTokenFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [showQr, setShowQr] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
-  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [passwordModalMode, setPasswordModalMode] = useState<"rotate" | "token" | null>(null);
   const [pwdInput, setPwdInput] = useState("");
   const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [restoreHost, setRestoreHost] = useState("");
+  const [restorePort, setRestorePort] = useState(String(vpsConfig.port || 22));
   const [restorePwd, setRestorePwd] = useState("");
 
   const subUrl = report?.subscription_url || "";
@@ -74,12 +75,18 @@ export const SubscriptionPage: React.FC = () => {
     };
   }, [subUrl]);
 
-  const handleRestoreSubscription = async (overridePwd?: string, overrideHost?: string) => {
+  const handleRestoreSubscription = async (
+    overridePwd?: string,
+    overrideHost?: string,
+    overridePort?: number
+  ) => {
     const host = (overrideHost || restoreHost || vpsConfig.host || report?.server_ip || "").trim();
+    const parsedPort = overridePort || Number(restorePort.trim()) || vpsConfig.port || 22;
     const pwd = overridePwd || restorePwd || vpsConfig.password;
 
     if (!host || !pwd) {
       if (host) setRestoreHost(host);
+      setRestorePort(String(parsedPort));
       setShowRestoreModal(true);
       return;
     }
@@ -87,17 +94,17 @@ export const SubscriptionPage: React.FC = () => {
     setRestoring(true);
     setTokenFeedback(null);
     try {
-      if (host !== vpsConfig.host) {
-        setVpsConfig({ host });
-      }
-      await restoreSubscriptionAction(pwd);
+      await restoreSubscriptionAction(pwd, host, parsedPort);
       setShowRestoreModal(false);
       setRestorePwd("");
-      setTokenFeedback("Подписка успешно восстановлена с сервера! Профиль и QR-код обновлены.");
+      setTokenFeedback({
+        type: "success",
+        text: "Подписка успешно восстановлена с сервера! Профиль и QR-код обновлены.",
+      });
       setTimeout(() => setTokenFeedback(null), 4500);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      setTokenFeedback(`Ошибка восстановления: ${msg}`);
+      setTokenFeedback({ type: "error", text: `Ошибка восстановления: ${msg}` });
       setTimeout(() => setTokenFeedback(null), 5000);
     } finally {
       setRestoring(false);
@@ -118,18 +125,32 @@ export const SubscriptionPage: React.FC = () => {
     }
   };
 
-  const handleRegenerateToken = async () => {
+  const handleRegenerateToken = async (overridePwd?: string) => {
     if (!hasSub) return;
+    const pwd = overridePwd || vpsConfig.password || pwdInput;
+    if (!pwd) {
+      setPasswordModalMode("token");
+      return;
+    }
+
     setTokenRegenerating(true);
     setTokenFeedback(null);
     try {
-      const newToken = await regenerateToken();
+      const newToken = await regenerateToken(pwd);
+      setPasswordModalMode(null);
+      setPwdInput("");
       if (newToken) {
-        setTokenFeedback(`Новый токен (${newToken.substring(0, 8)}...) успешно активирован и сохранен в Vault!`);
-        setTimeout(() => setTokenFeedback(null), 3500);
+        setTokenFeedback({
+          type: "success",
+          text: `Новый токен (${newToken.substring(0, 8)}...) активирован на сервере и сохранен в Vault!`,
+        });
+        setTimeout(() => setTokenFeedback(null), 4500);
       }
-    } catch (err) {
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
       console.warn("Failed to regenerate token:", err);
+      setTokenFeedback({ type: "error", text: `Ошибка обновления токена: ${msg}` });
+      setTimeout(() => setTokenFeedback(null), 5000);
     } finally {
       setTokenRegenerating(false);
     }
@@ -139,7 +160,7 @@ export const SubscriptionPage: React.FC = () => {
     if (!hasSub) return;
     const pwd = overridePwd || vpsConfig.password || pwdInput;
     if (!pwd) {
-      setShowPasswordModal(true);
+      setPasswordModalMode("rotate");
       return;
     }
 
@@ -147,12 +168,16 @@ export const SubscriptionPage: React.FC = () => {
     setTokenFeedback(null);
     try {
       await rotateServerKeysAction(pwd);
-      setShowPasswordModal(false);
-      setTokenFeedback("Ключи Reality, Hysteria и токен подписки успешно перегенерированы на сервере!");
+      setPasswordModalMode(null);
+      setPwdInput("");
+      setTokenFeedback({
+        type: "success",
+        text: "Ключи Reality, Hysteria и токен подписки успешно перегенерированы на сервере!",
+      });
       setTimeout(() => setTokenFeedback(null), 4500);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      setTokenFeedback(`Ошибка ротации: ${msg}`);
+      setTokenFeedback({ type: "error", text: `Ошибка ротации: ${msg}` });
       setTimeout(() => setTokenFeedback(null), 5000);
     } finally {
       setKeyRotating(false);
@@ -222,9 +247,19 @@ export const SubscriptionPage: React.FC = () => {
             </div>
 
             {tokenFeedback && (
-              <div className="p-3 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/30 text-sm text-[#4ADE80] flex items-center gap-2">
-                <CheckCircle2 className="w-5 h-5 shrink-0" />
-                <span>{tokenFeedback}</span>
+              <div
+                className={`p-3 rounded-xl border text-sm flex items-center gap-2 ${
+                  tokenFeedback.type === "error"
+                    ? "bg-red-500/10 border-red-500/30 text-red-300"
+                    : "bg-[#22C55E]/15 border-[#22C55E]/30 text-[#4ADE80]"
+                }`}
+              >
+                {tokenFeedback.type === "error" ? (
+                  <AlertTriangle className="w-5 h-5 shrink-0 text-red-400" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5 shrink-0" />
+                )}
+                <span>{tokenFeedback.text}</span>
               </div>
             )}
 
@@ -278,7 +313,7 @@ export const SubscriptionPage: React.FC = () => {
                 <GlassButton
                   variant="secondary"
                   size="md"
-                  onClick={handleRegenerateToken}
+                  onClick={() => handleRegenerateToken()}
                   disabled={!hasSub}
                   loading={tokenRegenerating}
                   icon={<RefreshCw className={`w-4 h-4 text-[#4ADE80] ${tokenRegenerating ? "animate-spin" : ""}`} />}
@@ -305,12 +340,19 @@ export const SubscriptionPage: React.FC = () => {
                   <span className="text-xs text-[#A7F3D0] font-medium block">
                     Восстановление профиля подписки с VPS:
                   </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <input
                       type="text"
                       value={restoreHost}
                       onChange={(e) => setRestoreHost(e.target.value)}
-                      placeholder="IP-адрес VPS (например, 185.120.45.10)"
+                      placeholder="IP-адрес VPS (185.120.45.10)"
+                      className="px-3 py-1.5 text-xs rounded-lg bg-[rgba(6,16,12,0.8)] border border-[rgba(74,222,128,0.2)] text-[#ECFDF5] focus:outline-none focus:border-[#4ADE80]"
+                    />
+                    <input
+                      type="text"
+                      value={restorePort}
+                      onChange={(e) => setRestorePort(e.target.value.replace(/[^\d]/g, ""))}
+                      placeholder="SSH порт (22)"
                       className="px-3 py-1.5 text-xs rounded-lg bg-[rgba(6,16,12,0.8)] border border-[rgba(74,222,128,0.2)] text-[#ECFDF5] focus:outline-none focus:border-[#4ADE80]"
                     />
                     <input
@@ -333,7 +375,7 @@ export const SubscriptionPage: React.FC = () => {
                     <GlassButton
                       variant="primary"
                       size="sm"
-                      onClick={() => handleRestoreSubscription(restorePwd, restoreHost)}
+                      onClick={() => handleRestoreSubscription(restorePwd, restoreHost, Number(restorePort) || 22)}
                       loading={restoring}
                       className="whitespace-nowrap text-xs"
                     >
@@ -343,10 +385,12 @@ export const SubscriptionPage: React.FC = () => {
                 </div>
               )}
 
-              {showPasswordModal && (
+              {passwordModalMode && (
                 <div className="p-3.5 rounded-xl bg-[rgba(8,20,15,0.9)] border border-[rgba(74,222,128,0.3)] space-y-2 mt-2">
                   <span className="text-xs text-[#A7F3D0] block">
-                    Введите пароль root SSH для безопасного обновления ключей на сервере:
+                    {passwordModalMode === "token"
+                      ? "Введите пароль root SSH для обновления токена подписки на сервере:"
+                      : "Введите пароль root SSH для безопасного обновления ключей на сервере:"}
                   </span>
                   <div className="flex gap-2">
                     <input
@@ -359,7 +403,12 @@ export const SubscriptionPage: React.FC = () => {
                     <GlassButton
                       variant="primary"
                       size="sm"
-                      onClick={() => handleRotateKeys(pwdInput)}
+                      onClick={() =>
+                        passwordModalMode === "token"
+                          ? handleRegenerateToken(pwdInput)
+                          : handleRotateKeys(pwdInput)
+                      }
+                      loading={passwordModalMode === "token" ? tokenRegenerating : keyRotating}
                       className="whitespace-nowrap text-xs"
                     >
                       Подтвердить
@@ -367,7 +416,10 @@ export const SubscriptionPage: React.FC = () => {
                     <GlassButton
                       variant="ghost"
                       size="sm"
-                      onClick={() => setShowPasswordModal(false)}
+                      onClick={() => {
+                        setPasswordModalMode(null);
+                        setPwdInput("");
+                      }}
                       className="whitespace-nowrap text-xs"
                     >
                       Отмена

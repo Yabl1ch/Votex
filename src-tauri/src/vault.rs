@@ -74,18 +74,37 @@ impl Vault {
         const KEY_USER: &str = "master_encryption_key";
 
         // Try using OS Keyring (Windows Credential Manager / Hardware-backed keystore)
-        if let Ok(entry) = Entry::new(SERVICE_NAME, KEY_USER) {
-            if let Ok(stored_hex) = entry.get_password() {
-                if let Ok(bytes) = Self::hex_to_32_bytes(&stored_hex) {
-                    return bytes;
+        match Entry::new(SERVICE_NAME, KEY_USER) {
+            Ok(entry) => match entry.get_password() {
+                Ok(stored_hex) => {
+                    if let Ok(bytes) = Self::hex_to_32_bytes(&stored_hex) {
+                        return bytes;
+                    }
+                    eprintln!("[VOTEX-VAULT] Stored keyring master key had invalid format; regenerating.");
+                    let mut random_key = [0u8; 32];
+                    rand::thread_rng().fill_bytes(&mut random_key);
+                    let hex_str = Self::bytes_to_hex(&random_key);
+                    if entry.set_password(&hex_str).is_ok() {
+                        return random_key;
+                    }
                 }
-            }
-            // Generate a fresh cryptographically secure random 256-bit AES master key
-            let mut random_key = [0u8; 32];
-            rand::thread_rng().fill_bytes(&mut random_key);
-            let hex_str = Self::bytes_to_hex(&random_key);
-            if entry.set_password(&hex_str).is_ok() {
-                return random_key;
+                Err(keyring::Error::NoEntry) => {
+                    // Generate a fresh cryptographically secure random 256-bit AES master key
+                    let mut random_key = [0u8; 32];
+                    rand::thread_rng().fill_bytes(&mut random_key);
+                    let hex_str = Self::bytes_to_hex(&random_key);
+                    if entry.set_password(&hex_str).is_ok() {
+                        return random_key;
+                    }
+                    eprintln!("[VOTEX-VAULT] Failed to persist new master key in OS keyring; using machine fallback.");
+                }
+                Err(e) => {
+                    // Do NOT overwrite an existing keyring entry on transient access errors
+                    eprintln!("[VOTEX-VAULT] OS keyring read failed ({}); using machine fallback without overwriting.", e);
+                }
+            },
+            Err(e) => {
+                eprintln!("[VOTEX-VAULT] OS keyring unavailable ({}); using machine fallback.", e);
             }
         }
 
@@ -178,6 +197,27 @@ impl Vault {
 
         let record: VaultRecord = serde_json::from_slice(&decrypted)?;
         Ok(Some(record))
+    }
+
+    /// Loads record using the primary key, transparently migrating legacy machine-key encrypted files if needed.
+    pub fn load_record_with_recovery(&self) -> Result<Option<VaultRecord>, VaultError> {
+        match self.load_record() {
+            Ok(res) => Ok(res),
+            Err(VaultError::DecryptionFailed) => {
+                let fallback_key = Self::derive_machine_key();
+                if fallback_key != self.key {
+                    let legacy_vault = Self::with_path_and_key(self.storage_path.clone(), fallback_key);
+                    if let Ok(Some(record)) = legacy_vault.load_record() {
+                        if let Err(e) = self.save_record(&record) {
+                            eprintln!("[VOTEX-VAULT] Recovered legacy vault record but failed to re-encrypt: {}", e);
+                        }
+                        return Ok(Some(record));
+                    }
+                }
+                Err(VaultError::DecryptionFailed)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     pub fn clear(&self) -> Result<(), VaultError> {
@@ -298,5 +338,43 @@ mod tests {
     fn test_master_key_loading() {
         let key = Vault::load_or_create_master_key();
         assert_ne!(key, [0u8; 32]);
+    }
+
+    #[test]
+    fn test_vault_recovery_from_machine_key() {
+        let temp_dir = std::env::temp_dir().join(format!("votex_test_vault_recover_{}", rand::random::<u64>()));
+        let _ = fs::create_dir_all(&temp_dir);
+        let file_path = temp_dir.join("vault.bin");
+
+        let legacy_key = Vault::derive_machine_key();
+        let legacy_vault = Vault::with_path_and_key(file_path.clone(), legacy_key);
+
+        let record = VaultRecord {
+            host: "203.0.113.10".to_string(),
+            port: 2222,
+            username: "root".to_string(),
+            subscription_token: "legacy_token_123".to_string(),
+            subscription_url: "http://203.0.113.10:18080/sub/legacy_token_123".to_string(),
+            updated_at: "2026-12-01T12:00:00Z".to_string(),
+            host_key_fingerprint: None,
+            sni_domain: Some("dl.google.com".to_string()),
+            client_uuid: None,
+            reality_public_key: None,
+            short_id: None,
+        };
+        legacy_vault.save_record(&record).expect("Save legacy record");
+
+        let new_key = [77u8; 32];
+        let new_vault = Vault::with_path_and_key(file_path.clone(), new_key);
+        let recovered = new_vault
+            .load_record_with_recovery()
+            .expect("Should recover from legacy machine key");
+        assert_eq!(recovered, Some(record.clone()));
+
+        // Verify it was re-encrypted under new_key
+        let direct_loaded = new_vault.load_record().expect("Should now load with new key");
+        assert_eq!(direct_loaded, Some(record));
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }

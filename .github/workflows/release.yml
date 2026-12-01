@@ -1,0 +1,135 @@
+name: Release Votex Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.2). Defaults to v<package.json version>."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build Windows Portable & Publish Release
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Python test suite
+        run: python tests/run_tests.py
+
+      - name: Type-check and build frontend
+        run: pnpm build
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Tauri release binary
+        run: pnpm tauri build --no-bundle
+
+      - name: Package portable artifacts and inspect binary
+        id: package
+        run: |
+          $pkg = Get-Content -Raw -Path package.json | ConvertFrom-Json
+          $version = $pkg.version
+
+          $releaseTag = "${{ github.event.inputs.tag }}"
+          if (-not $releaseTag) {
+            if ("${{ github.ref_type }}" -eq "tag") {
+              $releaseTag = "${{ github.ref_name }}"
+            } else {
+              $releaseTag = "v$version"
+            }
+          }
+
+          $exeCandidates = @(
+            "src-tauri/target/release/votex.exe",
+            "src-tauri/target/x86_64-pc-windows-msvc/release/votex.exe",
+            "src-tauri/target/x86_64-pc-windows-gnullvm/release/votex.exe"
+          )
+          $exePath = $exeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $exePath) {
+            $found = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "votex.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $exePath = $found.FullName }
+          }
+          if (-not $exePath -or -not (Test-Path $exePath)) {
+            throw "Built votex.exe was not found under src-tauri/target"
+          }
+
+          Write-Host "Found built executable at: $exePath"
+
+          $distDir = "release_artifacts"
+          New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+          Copy-Item -Force $exePath "$distDir/votex.exe"
+
+          $zipName = "Votex_${version}_portable.zip"
+          Compress-Archive -Path "$distDir/votex.exe" -DestinationPath "$distDir/$zipName" -Force
+
+          $exeHash = (Get-FileHash -Path "$distDir/votex.exe" -Algorithm SHA256).Hash.ToLower()
+          $zipHash = (Get-FileHash -Path "$distDir/$zipName" -Algorithm SHA256).Hash.ToLower()
+
+          Write-Host "votex.exe SHA-256: $exeHash"
+          Write-Host "$zipName SHA-256: $zipHash"
+
+          python -c "import pathlib, re; b = pathlib.Path('$distDir/votex.exe').read_bytes(); dlls = sorted(set(m.decode('ascii', 'ignore') for m in re.findall(rb'[A-Za-z0-9_.-]+\.dll', b, re.I))); print('Referenced DLLs:', dlls)"
+
+          "release_tag=$releaseTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "exe_sha256=$exeHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "zip_sha256=$zipHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.package.outputs.release_tag }}
+          name: Votex ${{ steps.package.outputs.release_tag }}
+          make_latest: true
+          generate_release_notes: true
+          body: |
+            Windows Portable release for Votex ${{ steps.package.outputs.release_tag }}.
+
+            Checksums (SHA-256):
+            - `votex.exe`: `${{ steps.package.outputs.exe_sha256 }}`
+            - `${{ steps.package.outputs.zip_name }}`: `${{ steps.package.outputs.zip_sha256 }}`
+          files: |
+            release_artifacts/votex.exe
+            release_artifacts/${{ steps.package.outputs.zip_name }}

@@ -187,6 +187,19 @@ class TestSubscriptionService(unittest.TestCase):
         proxy_rule = next(r for r in rules if r.get("balancerTag") == "VotexBalancer")
         self.assertEqual(proxy_rule["network"], "tcp,udp")
 
+    def test_json_array_hysteria_tls_fallback_and_pinning(self):
+        """Verify Hysteria 2 uses pinnedPeerCertSha256 when available or allowInsecure fallback."""
+        arr_no_pin = sub_service.build_json_array_subscription(self.sample_config)
+        hy_no_pin = next(c for c in arr_no_pin if c["remarks"] == "Votex-Hysteria2-Gaming")
+        self.assertTrue(hy_no_pin["outbounds"][0]["streamSettings"]["tlsSettings"].get("allowInsecure"))
+
+        cfg_pin = dict(self.sample_config, hy_cert_sha256="ab" * 32)
+        arr_pin = sub_service.build_json_array_subscription(cfg_pin)
+        hy_pin = next(c for c in arr_pin if c["remarks"] == "Votex-Hysteria2-Gaming")
+        pinned = hy_pin["outbounds"][0]["streamSettings"]["tlsSettings"].get("pinnedPeerCertSha256")
+        self.assertIsNotNone(pinned)
+        self.assertIn(":", pinned)
+
 
 class TestSubscriptionHttpServer(unittest.TestCase):
     @classmethod

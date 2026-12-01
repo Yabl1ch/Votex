@@ -5,7 +5,7 @@ use crate::vault::VaultRecord;
 #[tauri::command]
 pub async fn get_saved_vps(state: State<'_, AppState>) -> Result<Option<VaultRecord>, String> {
     let vault = state.vault.lock().map_err(|_| "Не удалось получить блокировку Vault".to_string())?;
-    vault.load_record().map_err(|e| format!("Ошибка загрузки данных из Vault: {}", e))
+    vault.load_record_with_recovery().map_err(|e| format!("Ошибка загрузки данных из Vault: {}", e))
 }
 
 #[tauri::command]

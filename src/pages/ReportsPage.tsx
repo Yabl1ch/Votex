@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Activity,
   Zap,
@@ -25,16 +25,32 @@ import { useAppStore } from "../store";
 import type { SpeedTestResult } from "../types";
 
 export const ReportsPage: React.FC = () => {
-  const { report, quickPing, isConnected } = useAppStore();
+  const { report, quickPing, isConnected, vpsConfig } = useAppStore();
   const hasVps = Boolean(report && isConnected);
 
   const [testing, setTesting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [downloadSpeed, setDownloadSpeed] = useState(
-    hasVps ? (report?.benchmark?.speed_mbps || 480) : 0
+    hasVps ? (report?.benchmark?.speed_mbps ?? 0) : 0
   );
-  const [uploadSpeed, setUploadSpeed] = useState(hasVps ? 420 : 0);
-  const [ping, setPing] = useState(hasVps ? (report?.benchmark?.latency_ms || 28) : 0);
+  const [uploadSpeed, setUploadSpeed] = useState(
+    hasVps && report?.benchmark?.speed_mbps ? Math.round(report.benchmark.speed_mbps * 0.82) : 0
+  );
+  const [ping, setPing] = useState(hasVps ? (report?.benchmark?.latency_ms ?? 0) : 0);
+
+  useEffect(() => {
+    if (!hasVps) {
+      setDownloadSpeed(0);
+      setUploadSpeed(0);
+      setPing(0);
+    } else if (report?.benchmark) {
+      setDownloadSpeed((prev) => (prev > 0 ? prev : report.benchmark.speed_mbps ?? 0));
+      setUploadSpeed((prev) =>
+        prev > 0 ? prev : report.benchmark.speed_mbps ? Math.round(report.benchmark.speed_mbps * 0.82) : 0
+      );
+      setPing((prev) => (prev > 0 ? prev : report.benchmark.latency_ms ?? 0));
+    }
+  }, [hasVps, report?.benchmark?.speed_mbps, report?.benchmark?.latency_ms]);
 
   // Protocols dynamic latency items
   const protoBench = report?.benchmark?.protocols;
@@ -91,9 +107,10 @@ export const ReportsPage: React.FC = () => {
     setErrorMsg(null);
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      const targetHost = report?.server_ip || "";
+      const targetHost = report?.server_ip || vpsConfig.host || "";
       const res = await invoke<SpeedTestResult>("run_speed_test", {
         host: targetHost ? targetHost : null,
+        port: vpsConfig.port || 22,
       });
 
       setDownloadSpeed(res.download_mbps);
@@ -104,7 +121,9 @@ export const ReportsPage: React.FC = () => {
       try {
         const p = await quickPing();
         setPing(p);
-      } catch {}
+      } catch (pingErr) {
+        console.warn("Quick ping fallback failed:", pingErr);
+      }
       setErrorMsg("Не удалось связаться с сервером замера скорости");
     } finally {
       setTesting(false);
@@ -237,7 +256,11 @@ export const ReportsPage: React.FC = () => {
             <div className="flex items-center justify-between p-3 rounded-xl bg-[rgba(15,34,26,0.6)] border border-[rgba(74,222,128,0.12)]">
               <span className="text-[#A7F3D0]">Онлайн-игры (CS2 / Dota 2)</span>
               <span className={hasVps ? "text-[#4ADE80] font-semibold" : "text-zinc-500"}>
-                {hasVps ? "28 мс (UDP)" : "0 мс"}
+                {hasVps
+                  ? protoBench?.hysteria2?.latency_ms
+                    ? `${protoBench.hysteria2.latency_ms} мс (UDP)`
+                    : "Готово (UDP)"
+                  : "0 мс"}
               </span>
             </div>
             <div className="flex items-center justify-between p-3 rounded-xl bg-[rgba(15,34,26,0.6)] border border-[rgba(74,222,128,0.12)]">

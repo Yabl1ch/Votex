@@ -62,8 +62,9 @@ export const SettingsPage: React.FC = () => {
     clearSavedVps,
   } = useAppStore();
 
-  const fallbackVersion = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.0.1";
+  const fallbackVersion = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.0.2";
   const [savedVaultRecord, setSavedVaultRecord] = useState<VaultRecord | null>(null);
+  const [vaultError, setVaultError] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateDetails, setUpdateDetails] = useState<UpdateDetails | null>(null);
   const [appBuildInfo, setAppBuildInfo] = useState<AppBuildInfo>({
@@ -79,10 +80,17 @@ export const SettingsPage: React.FC = () => {
     let isMounted = true;
     const initSettings = async () => {
       setLoadingVault(true);
+      setVaultError(null);
       try {
         const { invoke } = await import("@tauri-apps/api/core");
         const [record, buildInfo] = await Promise.all([
-          invoke<VaultRecord | null>("get_saved_vps").catch(() => null),
+          invoke<VaultRecord | null>("get_saved_vps").catch((err) => {
+            const isBrowser = typeof window !== "undefined" && !(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+            if (!isBrowser && isMounted) {
+              setVaultError(err instanceof Error ? err.message : String(err));
+            }
+            return null;
+          }),
           invoke<AppBuildInfo>("get_app_build_info").catch(() => null),
         ]);
         if (isMounted) {
@@ -276,6 +284,7 @@ export const SettingsPage: React.FC = () => {
     const success = await clearSavedVps();
     if (success) {
       setSavedVaultRecord(null);
+      setVaultError(null);
       setVaultCleared(true);
       setTimeout(() => setVaultCleared(false), 3000);
     }
@@ -473,8 +482,14 @@ export const SettingsPage: React.FC = () => {
         >
           <div className="space-y-4 my-1">
             <p className="text-sm text-[#A7F3D0]/80 leading-relaxed">
-              Все сохраненные пароли VPS и токены подписки хранятся на вашем компьютере в зашифрованном бинарном файле `.votex_vault.bin`.
+              Все сохраненные параметры VPS и токены подписки хранятся на вашем компьютере в зашифрованном бинарном файле `%APPDATA%\.votex\vault.bin`.
             </p>
+
+            {vaultError && (
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25 text-xs text-red-300">
+                Не удалось расшифровать сохраненный файл Vault ({vaultError}). Нажмите кнопку очистки ниже и выполните «Восстановить с сервера» во вкладке Подписка.
+              </div>
+            )}
 
             {/* Display Saved VPS Info from Vault */}
             {savedVaultRecord ? (

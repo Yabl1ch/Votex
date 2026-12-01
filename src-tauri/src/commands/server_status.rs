@@ -48,20 +48,25 @@ pub async fn test_connection(host: String, port: u16) -> Result<ConnectionTestRe
 }
 
 #[tauri::command]
-pub async fn fetch_server_metrics(host: String, token: Option<String>) -> Result<ServerMetrics, String> {
+pub async fn fetch_server_metrics(
+    host: String,
+    port: Option<u16>,
+    token: Option<String>,
+) -> Result<ServerMetrics, String> {
     let host = host.trim().to_string();
     if host.is_empty() {
         return Err("Адрес хоста не указан".to_string());
     }
+    let ssh_port = port.unwrap_or(22);
 
-    // 1. Check SSH port 22
-    let ssh_addr = format!("{}:22", host);
+    // 1. Check configured SSH port
+    let ssh_addr = format!("{}:{}", host, ssh_port);
     let start = Instant::now();
-    let is_reachable = match timeout(Duration::from_secs(3), TcpStream::connect(&ssh_addr)).await {
+    let ssh_reachable = match timeout(Duration::from_secs(3), TcpStream::connect(&ssh_addr)).await {
         Ok(Ok(_)) => true,
         _ => false,
     };
-    let latency_ms = if is_reachable {
+    let ssh_latency_ms = if ssh_reachable {
         Some(start.elapsed().as_millis() as u64)
     } else {
         None
@@ -69,10 +74,19 @@ pub async fn fetch_server_metrics(host: String, token: Option<String>) -> Result
 
     // Check Subscription service port 18080
     let sub_addr = format!("{}:18080", host);
+    let sub_start = Instant::now();
     let subscription_active = match timeout(Duration::from_secs(2), TcpStream::connect(&sub_addr)).await {
         Ok(Ok(_)) => true,
         _ => false,
     };
+    let sub_latency_ms = if subscription_active {
+        Some(sub_start.elapsed().as_millis() as u64)
+    } else {
+        None
+    };
+
+    let is_reachable = ssh_reachable || subscription_active;
+    let latency_ms = ssh_latency_ms.or(sub_latency_ms);
 
     // Check Reality port 20443 (or legacy 20444)
     let reality_addr_vision = format!("{}:20443", host);
@@ -210,5 +224,23 @@ mod tests {
         let res = test_connection("".to_string(), 22).await.unwrap();
         assert!(!res.reachable);
         assert!(res.error.is_some());
+    }
+
+    #[tokio::test]
+    async fn test_fetch_server_metrics_custom_port() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let accept_task = tokio::spawn(async move {
+            let _ = listener.accept().await;
+        });
+
+        let metrics = fetch_server_metrics("127.0.0.1".to_string(), Some(port), None)
+            .await
+            .expect("Should return metrics for local custom port");
+
+        assert!(metrics.is_reachable);
+        assert!(metrics.latency_ms.is_some());
+        let _ = accept_task.await;
     }
 }

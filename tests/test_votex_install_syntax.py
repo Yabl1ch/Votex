@@ -200,6 +200,28 @@ class TestVotexInstallScript(unittest.TestCase):
         self.assertIn("SWAP_ALLOC_OK", self.script_content)
         self.assertIn("iptables", self.script_content)
 
+    def test_embedded_sub_service_matches_standalone(self):
+        """Ensure embedded sub-service.py inside votex-install.sh is 100% synced with scripts/sub-service.py."""
+        marker_start = "cat << 'PYEOF' > /etc/votex/sub-service.py\n"
+        marker_end = "\nPYEOF\n"
+        self.assertIn(marker_start, self.script_content)
+        embedded = self.script_content.split(marker_start, 1)[1].split(marker_end, 1)[0].strip()
+        with open(SUB_SERVICE_SCRIPT, "r", encoding="utf-8") as f:
+            standalone = f.read().strip()
+        self.assertEqual(
+            embedded,
+            standalone,
+            "Embedded sub-service.py in votex-install.sh has drifted from scripts/sub-service.py",
+        )
+
+    def test_resilient_apt_and_binary_verification(self):
+        """Ensure apt lock wait does not depend on uninstalled fuser and binaries are verified."""
+        self.assertIn('pgrep -x "apt|apt-get|dpkg|unattended-upgr"', self.script_content)
+        self.assertNotIn('bash -c "$(curl -fsSL', self.script_content)
+        self.assertIn("if [[ ! -x /usr/local/bin/xray ]]", self.script_content)
+        self.assertIn("if [[ ! -x /usr/local/bin/hysteria ]]", self.script_content)
+        self.assertIn('"allowed_ports": [${SSH_PORT},', self.script_content)
+
 
 if __name__ == "__main__":
     unittest.main()

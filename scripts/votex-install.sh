@@ -32,9 +32,9 @@ log_error() {
 
 # Active SSH port detection early for safe rollback
 SSH_PORT="${VOTEX_SSH_PORT:-22}"
-if [[ -z "${SSH_PORT}" || "${SSH_PORT}" -eq 0 ]]; then
+if [[ ! "${SSH_PORT}" =~ ^[0-9]+$ || "${SSH_PORT}" -eq 0 ]]; then
     DETECTED_PORT=$(ss -tlnp 2>/dev/null | grep sshd | awk '{print $4}' | awk -F: '{print $NF}' | head -n1 || echo "")
-    [[ -n "${DETECTED_PORT}" ]] && SSH_PORT="${DETECTED_PORT}" || SSH_PORT=22
+    [[ "${DETECTED_PORT}" =~ ^[0-9]+$ ]] && SSH_PORT="${DETECTED_PORT}" || SSH_PORT=22
 fi
 
 # Automatic Failure Rollback Mechanism
@@ -203,23 +203,49 @@ log_step "==> Шаг 2/6: Установка системных зависимо
 export DEBIAN_FRONTEND=noninteractive
 export UCF_FORCE_CONFFOLD=1
 
-# Wait for apt/dpkg lock release (e.g. if cloud-init is running on fresh VPS)
-for i in {1..30}; do
-    if fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || fuser /var/lib/apt/lists/lock >/dev/null 2>&1 || fuser /var/lib/dpkg/lock >/dev/null 2>&1; then
-        log_info "Ожидание освобождения системного менеджера пакетов dpkg/apt (${i}/30)..."
+# Wait for apt/dpkg lock release (e.g. if cloud-init or unattended-upgrades is running on fresh VPS)
+for i in {1..45}; do
+    LOCK_BUSY=0
+    if pgrep -x "apt|apt-get|dpkg|unattended-upgr" >/dev/null 2>&1; then
+        LOCK_BUSY=1
+    elif command -v fuser >/dev/null 2>&1 && (fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || fuser /var/lib/apt/lists/lock >/dev/null 2>&1 || fuser /var/lib/dpkg/lock >/dev/null 2>&1); then
+        LOCK_BUSY=1
+    fi
+    if [[ "${LOCK_BUSY}" -eq 1 ]]; then
+        log_info "Ожидание освобождения системного менеджера пакетов dpkg/apt (${i}/45)..."
         sleep 2
     else
         break
     fi
 done
 
+dpkg --configure -a > /dev/null 2>&1 || true
+
 log_info "Синхронизация списков репозиториев apt..."
-apt-get update -y > /dev/null 2>&1 || true
+for attempt in 1 2 3; do
+    if apt-get update -y > /dev/null 2>&1; then
+        break
+    fi
+    log_warn "Повторная синхронизация apt (попытка ${attempt}/3)..."
+    sleep 3
+done
 
 log_info "Установка базовых пакетов (curl, wget, jq, ufw, fail2ban, iptables, openssl, python3, psmisc)..."
-apt-get install -y --no-install-recommends \
-    curl wget jq ufw fail2ban iptables openssl uuid-runtime tar unzip python3 ca-certificates iproute2 psmisc > /dev/null 2>&1 || \
-    apt-get install -y curl wget iptables openssl python3 ca-certificates psmisc > /dev/null 2>&1 || true
+for attempt in 1 2 3; do
+    if apt-get install -y --no-install-recommends \
+        curl wget jq ufw fail2ban iptables openssl uuid-runtime tar unzip python3 ca-certificates iproute2 psmisc > /dev/null 2>&1; then
+        break
+    fi
+    apt-get install -y curl wget iptables openssl python3 unzip ca-certificates iproute2 psmisc > /dev/null 2>&1 && break || true
+    sleep 3
+done
+
+for req_bin in curl wget openssl python3 unzip; do
+    if ! command -v "${req_bin}" >/dev/null 2>&1; then
+        log_error "Не удалось установить обязательную системную утилиту: ${req_bin}. Проверьте доступ к apt-репозиториям."
+        exit 1
+    fi
+done
 
 log_info "Используемый порт администрирования SSH: ${SSH_PORT}"
 
@@ -227,12 +253,12 @@ log_info "Используемый порт администрирования S
 check_and_resolve_port_conflicts() {
     local votex_ports=(20443 2053 8443 443 2088 18080)
     log_info "Проверка доступности рабочих портов Votex..."
+    systemctl stop xray hysteria-server votex-subscription nginx apache2 caddy 2>/dev/null || true
     for p in "${votex_ports[@]}"; do
         if ss -tuln 2>/dev/null | grep -q ":${p}\b"; then
             local proc_name
             proc_name=$(ss -tulpn 2>/dev/null | grep ":${p}\b" | awk '{print $NF}' | head -n1 || echo "")
             log_info "Порт ${p} занят (${proc_name}). Освобождение порта для Votex..."
-            systemctl stop xray hysteria-server votex-subscription 2>/dev/null || true
             fuser -k -n tcp "${p}" 2>/dev/null || true
             fuser -k -n udp "${p}" 2>/dev/null || true
             sleep 1
@@ -272,10 +298,14 @@ select_best_sni() {
         fi
         # 4. Measure handshake latency
         local start_ms end_ms elapsed
-        start_ms=$(date +%s%3N 2>/dev/null || python3 -c 'import time; print(int(time.time()*1000))' 2>/dev/null || echo 0)
+        start_ms=$(python3 -c 'import time; print(int(time.time()*1000))' 2>/dev/null || echo 0)
         timeout 3 bash -c "true < /dev/tcp/${domain}/443" 2>/dev/null || true
-        end_ms=$(date +%s%3N 2>/dev/null || python3 -c 'import time; print(int(time.time()*1000))' 2>/dev/null || echo 50)
-        elapsed=$((end_ms - start_ms))
+        end_ms=$(python3 -c 'import time; print(int(time.time()*1000))' 2>/dev/null || echo 50)
+        if [[ "${start_ms}" =~ ^[0-9]+$ && "${end_ms}" =~ ^[0-9]+$ ]]; then
+            elapsed=$((end_ms - start_ms))
+        else
+            elapsed=50
+        fi
         if [[ ${elapsed} -le 0 ]]; then elapsed=50; fi
 
         log_info "Кандидат SNI: ${domain} (TLS 1.3: OK, h2: OK, задержка: ${elapsed}ms)"
@@ -376,17 +406,30 @@ log_step "==> Шаг 4/6: Установка VPN-движков Xray-core и Hys
 
 # 4.1. Install Xray-core
 mkdir -p /usr/local/bin /usr/local/etc/xray /usr/local/share/xray
-bash -c "$(curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install > /dev/null 2>&1 || {
+XRAY_INSTALL_OK=0
+if curl -fsSL --retry 3 --retry-delay 2 -o /tmp/xray-install.sh https://github.com/XTLS/Xray-install/raw/main/install-release.sh && [[ -s /tmp/xray-install.sh ]]; then
+    if bash /tmp/xray-install.sh install > /dev/null 2>&1; then
+        XRAY_INSTALL_OK=1
+    fi
+fi
+rm -f /tmp/xray-install.sh
+
+if [[ "${XRAY_INSTALL_OK}" -ne 1 || ! -x /usr/local/bin/xray ]]; then
     log_warn "Официальный скрипт Xray не сработал, скачиваем бинарник напрямую с GitHub..."
     XRAY_URL="https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-${XRAY_ARCH}.zip"
-    wget -qO /tmp/xray.zip "${XRAY_URL}"
+    curl -fsSL --retry 3 --retry-delay 2 -o /tmp/xray.zip "${XRAY_URL}" || wget -qO /tmp/xray.zip "${XRAY_URL}"
     unzip -q -o /tmp/xray.zip -d /tmp/xray_extract/
-    mv /tmp/xray_extract/xray /usr/local/bin/xray
-    [[ -f /tmp/xray_extract/geoip.dat ]] && mv /tmp/xray_extract/geoip.dat /usr/local/share/xray/
-    [[ -f /tmp/xray_extract/geosite.dat ]] && mv /tmp/xray_extract/geosite.dat /usr/local/share/xray/
+    mv -f /tmp/xray_extract/xray /usr/local/bin/xray
+    [[ -f /tmp/xray_extract/geoip.dat ]] && mv -f /tmp/xray_extract/geoip.dat /usr/local/share/xray/
+    [[ -f /tmp/xray_extract/geosite.dat ]] && mv -f /tmp/xray_extract/geosite.dat /usr/local/share/xray/
     chmod +x /usr/local/bin/xray
     rm -rf /tmp/xray.zip /tmp/xray_extract
-}
+fi
+
+if [[ ! -x /usr/local/bin/xray ]]; then
+    log_error "Не удалось установить бинарный файл Xray-core (/usr/local/bin/xray)"
+    exit 1
+fi
 
 # Ensure geoip.dat and geosite.dat exist
 if [[ ! -f /usr/local/share/xray/geosite.dat ]]; then
@@ -424,12 +467,25 @@ EOF
 
 # 4.2. Install Hysteria 2
 mkdir -p /etc/hysteria
-curl -fsSL https://get.hy2.sh/ | bash > /dev/null 2>&1 || {
+HY2_INSTALL_OK=0
+if curl -fsSL --retry 3 --retry-delay 2 -o /tmp/hy2-install.sh https://get.hy2.sh/ && [[ -s /tmp/hy2-install.sh ]]; then
+    if bash /tmp/hy2-install.sh > /dev/null 2>&1; then
+        HY2_INSTALL_OK=1
+    fi
+fi
+rm -f /tmp/hy2-install.sh
+
+if [[ "${HY2_INSTALL_OK}" -ne 1 || ! -x /usr/local/bin/hysteria ]]; then
     log_warn "Официальный скрипт Hysteria не сработал, скачиваем бинарник с GitHub..."
     HYSTERIA_URL="https://github.com/apernet/hysteria/releases/latest/download/hysteria-linux-${HYSTERIA_ARCH}"
-    wget -qO /usr/local/bin/hysteria "${HYSTERIA_URL}" || true
-    chmod +x /usr/local/bin/hysteria || true
-}
+    curl -fsSL --retry 3 --retry-delay 2 -o /usr/local/bin/hysteria "${HYSTERIA_URL}" || wget -qO /usr/local/bin/hysteria "${HYSTERIA_URL}"
+    chmod +x /usr/local/bin/hysteria
+fi
+
+if [[ ! -x /usr/local/bin/hysteria ]]; then
+    log_error "Не удалось установить бинарный файл Hysteria 2 (/usr/local/bin/hysteria)"
+    exit 1
+fi
 
 # 5. Configuration Generation and Key Generation
 log_step "==> Шаг 5/6: Генерация криптографических ключей и конфигураций..."
@@ -444,7 +500,7 @@ if [[ -x /usr/local/bin/xray ]]; then
 fi
 
 if [[ -z "${REALITY_PRIVATE_KEY}" || -z "${REALITY_PUBLIC_KEY}" ]]; then
-    log_warn "Парсинг xray x25519 не дал полную пару ключей, используем криптографический fallback Python..."
+    log_warn "Парсинг xray x25519 не дал полную пару ключей, используем криптографический fallback..."
     KEYS_PY=$(python3 -c "
 import base64
 from cryptography.hazmat.primitives.asymmetric import x25519
@@ -456,9 +512,41 @@ pub_bytes = pub.public_bytes(serialization.Encoding.Raw, serialization.PublicFor
 priv_b64 = base64.urlsafe_b64encode(priv_bytes).decode().rstrip('=')
 pub_b64 = base64.urlsafe_b64encode(pub_bytes).decode().rstrip('=')
 print(priv_b64, pub_b64)
-")
-    REALITY_PRIVATE_KEY=$(echo "${KEYS_PY}" | awk '{print $1}')
-    REALITY_PUBLIC_KEY=$(echo "${KEYS_PY}" | awk '{print $2}')
+" 2>/dev/null || true)
+    if [[ -n "${KEYS_PY}" ]]; then
+        REALITY_PRIVATE_KEY=$(echo "${KEYS_PY}" | awk '{print $1}')
+        REALITY_PUBLIC_KEY=$(echo "${KEYS_PY}" | awk '{print $2}')
+    fi
+fi
+
+if [[ -z "${REALITY_PRIVATE_KEY}" || -z "${REALITY_PUBLIC_KEY}" ]]; then
+    KEYS_OSSL=$(python3 -c "
+import base64, subprocess
+pem = subprocess.check_output(['openssl', 'genpkey', '-algorithm', 'X25519'])
+text = subprocess.check_output(['openssl', 'pkey', '-text', '-noout'], input=pem).decode()
+def extract_hex(label):
+    lines = text.splitlines()
+    collecting = False
+    hex_bytes = []
+    for line in lines:
+        if label in line:
+            collecting = True
+            continue
+        if collecting:
+            if not line.startswith(' '):
+                break
+            hex_bytes.extend(line.strip().split(':'))
+    raw = bytes(int(x, 16) for x in hex_bytes if x)
+    return base64.urlsafe_b64encode(raw).decode().rstrip('=')
+print(extract_hex('priv:'), extract_hex('pub:'))
+" 2>/dev/null || true)
+    REALITY_PRIVATE_KEY=$(echo "${KEYS_OSSL}" | awk '{print $1}')
+    REALITY_PUBLIC_KEY=$(echo "${KEYS_OSSL}" | awk '{print $2}')
+fi
+
+if [[ -z "${REALITY_PRIVATE_KEY}" || -z "${REALITY_PUBLIC_KEY}" ]]; then
+    log_error "Не удалось сгенерировать ключевую пару X25519 для Reality"
+    exit 1
 fi
 
 REALITY_SHORT_ID=$(openssl rand -hex 8)
@@ -650,7 +738,8 @@ masquerade:
 EOF
 
 # Multi-port UDP redirection for Hysteria 2 (legacy port 2083 -> 443)
-iptables -t nat -A PREROUTING -p udp --dport 2083 -j REDIRECT --to-ports 443 > /dev/null 2>&1 || true
+iptables -t nat -C PREROUTING -p udp --dport 2083 -j REDIRECT --to-ports 443 2>/dev/null || \
+    iptables -t nat -A PREROUTING -p udp --dport 2083 -j REDIRECT --to-ports 443 > /dev/null 2>&1 || true
 
 # Set proper permissions for /etc/hysteria and certificates
 chmod 755 /etc/hysteria
@@ -688,8 +777,9 @@ sleep 2
 if systemctl is-active --quiet xray; then
     log_info "Xray-core успешно запущен (порты 20443, 2053, 8443, 443-TCP, 2083-TCP, 2088 активны)"
 else
-    log_warn "Xray не запустился. Диагностика службы:"
-    journalctl -u xray -n 12 --no-pager 2>&1 || true
+    log_error "Xray-core не смог запуститься. Диагностика службы:"
+    journalctl -u xray -n 20 --no-pager 2>&1 || true
+    exit 1
 fi
 
 if systemctl is-active --quiet hysteria-server; then
@@ -1541,6 +1631,8 @@ def build_json_array_subscription(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
     }
     if pinned_sha:
         hy_tls["pinnedPeerCertSha256"] = pinned_sha
+    else:
+        hy_tls["allowInsecure"] = True
 
     hy2_ob = {
         "tag": "proxy",
@@ -1656,6 +1748,19 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
     """HTTP Request Handler for Votex subscription endpoint."""
 
     server_config: Dict[str, Any] = {}
+    config_path: Optional[str] = None
+    config_mtime: Optional[float] = None
+
+    def _get_active_config(self) -> Dict[str, Any]:
+        if self.config_path and os.path.exists(self.config_path):
+            try:
+                mtime = os.path.getmtime(self.config_path)
+                if self.config_mtime != mtime or not VotexSubHandler.server_config:
+                    VotexSubHandler.server_config = load_server_config(self.config_path)
+                    VotexSubHandler.config_mtime = mtime
+            except OSError:
+                pass
+        return self.server_config or load_server_config()
 
     def do_OPTIONS(self) -> None:
         self.send_response(204)
@@ -1673,8 +1778,8 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
 
     def _handle_request(self, head_only: bool = False) -> None:
         try:
-            cfg = self.server_config or load_server_config()
-            token = cfg.get("subscription_token", "")
+            cfg = self._get_active_config()
+            token = str(cfg.get("subscription_token", "")).strip()
 
             parsed = urllib.parse.urlparse(self.path)
             clean_path = parsed.path.rstrip("/")
@@ -1686,6 +1791,15 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.send_header("Connection", "close")
                 self.end_headers()
+                return
+
+            if not token:
+                self.send_response(404)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(b"Not Found")
                 return
 
             # Live system stats endpoint for Dashboard
@@ -1783,17 +1897,26 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
         return
 
 
+class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 def run_server(config_path: str = DEFAULT_CONFIG_PATH) -> None:
     """Start standalone subscription HTTP daemon."""
     cfg = load_server_config(config_path)
     port = cfg.get("port", DEFAULT_PORT)
     token = cfg.get("subscription_token", "")
 
+    VotexSubHandler.config_path = config_path
     VotexSubHandler.server_config = cfg
+    try:
+        if os.path.exists(config_path):
+            VotexSubHandler.config_mtime = os.path.getmtime(config_path)
+    except OSError:
+        VotexSubHandler.config_mtime = None
 
-    # Allow port reuse
-    socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("0.0.0.0", port), VotexSubHandler) as httpd:
+    with ThreadingHTTPServer(("0.0.0.0", port), VotexSubHandler) as httpd:
         sys.stdout.write(
             f"Votex Subscription Microservice running on 0.0.0.0:{port}\n"
             f"Endpoint: /sub/{token}\n"
@@ -1841,8 +1964,9 @@ sleep 1
 if systemctl is-active --quiet votex-subscription; then
     log_info "Микросервис подписки успешно запущен на порту 18080"
 else
-    log_warn "Микросервис подписки не запустился. Вывод ошибки:"
-    journalctl -u votex-subscription -n 12 --no-pager 2>&1 || true
+    log_error "Микросервис подписки не запустился. Вывод ошибки:"
+    journalctl -u votex-subscription -n 20 --no-pager 2>&1 || true
+    exit 1
 fi
 
 # 6. Network Latency & Bandwidth Benchmark
@@ -1913,7 +2037,7 @@ cat << EOF > /var/log/votex-report.json
     "tcp_bbr": true,
     "fail2ban": true,
     "ufw": true,
-    "allowed_ports": [22, 20443, 2053, 8443, 443, 2083, 2088, 18080]
+    "allowed_ports": [${SSH_PORT}, 20443, 2053, 8443, 443, 2083, 2088, 18080]
   }
 }
 EOF
@@ -1924,7 +2048,7 @@ echo -e "${GREEN}===============================================================
 echo -e "${GREEN}        VOTEX: НАСТРОЙКА И ХАРДНИНГ УСПЕШНО ЗАВЕРШЕНЫ           ${NC}"
 echo -e "${GREEN}================================================================${NC}"
 echo -e "${CYAN}IP сервера:             ${NC}${SERVER_IP}"
-echo -e "${CYAN}Защита Fail2ban:        ${NC}Активна (SSH порт 22, 5 попыток -> бан 12ч, только порт SSH)"
+echo -e "${CYAN}Защита Fail2ban:        ${NC}Активна (SSH порт ${SSH_PORT}, 5 попыток -> бан 12ч, только порт SSH)"
 echo -e "${CYAN}Фаервол UFW:            ${NC}Включен (Все неиспользуемые порты закрыты)"
 echo -e "${CYAN}TCP BBR Ускорение:      ${NC}Включено (net.core.default_qdisc = fq)"
 echo -e "${CYAN}Маскировка SNI:         ${NC}${REALITY_SNI} (TLS 1.3 / HTTP/2 подтверждены)"

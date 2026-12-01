@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Server,
   Globe,
@@ -44,6 +44,8 @@ export const ProvisioningPage: React.FC = () => {
     clearLogs,
     report,
     setReport,
+    setMetrics,
+    autoSaveVault,
     error,
     setError,
     isConnected,
@@ -56,6 +58,14 @@ export const ProvisioningPage: React.FC = () => {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [portInput, setPortInput] = useState<string>(String(vpsConfig.port || 22));
+
+  useEffect(() => {
+    const storePortStr = String(vpsConfig.port || 22);
+    setPortInput((prev) => {
+      if (prev === "") return prev;
+      return prev === storePortStr ? prev : storePortStr;
+    });
+  }, [vpsConfig.port]);
 
   // Validate form fields
   const validateForm = (): boolean => {
@@ -131,19 +141,24 @@ export const ProvisioningPage: React.FC = () => {
     }
 
     const port = Number(portInput.trim()) || 22;
+    const trimmedHost = vpsConfig.host.trim();
     setVpsConfig({ port });
 
     clearLogs();
     setError(null);
     setValidationError(null);
+    if (trimmedHost !== report?.server_ip) {
+      setMetrics(null);
+      setLatency(null);
+    }
     setStatus("provisioning");
     setProgress(10);
-    appendLog(`==> [VOTEX-STEP] [1/7] Установка безопасного SSH-соединения с ${vpsConfig.host.trim()}:${port}...`);
+    appendLog(`==> [VOTEX-STEP] [1/7] Установка безопасного SSH-соединения с ${trimmedHost}:${port}...`);
 
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const finalReport = await invoke<VotexReport>("run_provisioning", {
-        host: vpsConfig.host.trim(),
+        host: trimmedHost,
         port,
         username: vpsConfig.username.trim() || "root",
         password,
@@ -154,17 +169,24 @@ export const ProvisioningPage: React.FC = () => {
       setStatus("success");
       setProgress(100);
       setIsConnected(true);
+      setLatency(finalReport.benchmark?.latency_ms ?? null);
       appendLog("[OK] [7/7] Настройка, харднинг и бенчмарк успешно завершены!");
 
-      // Save to encrypted Vault
-      await saveVpsToVault({
-        host: finalReport.server_ip,
-        port,
-        username: vpsConfig.username.trim() || "root",
-        subscription_token: finalReport.subscription_token,
-        subscription_url: finalReport.subscription_url,
-        updated_at: new Date().toISOString(),
-      });
+      // Preserve complete metadata in encrypted Vault
+      if (autoSaveVault) {
+        await saveVpsToVault({
+          host: finalReport.server_ip,
+          port,
+          username: vpsConfig.username.trim() || "root",
+          subscription_token: finalReport.subscription_token,
+          subscription_url: finalReport.subscription_url,
+          updated_at: new Date().toISOString(),
+          sni_domain: finalReport.reality_sni,
+          client_uuid: finalReport.uuid,
+          reality_public_key: finalReport.reality_public_key,
+          short_id: finalReport.short_id,
+        });
+      }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       console.error("Tauri run_provisioning error:", err);
