@@ -80,6 +80,7 @@
 
   // 4. Interactive Smart Routing Simulator
   const routeChips = document.querySelectorAll(".route-chip");
+  const routeResult = document.querySelector(".router-result");
   const domainLabel = document.getElementById("route-domain-label");
   const reasonLabel = document.getElementById("route-reason-label");
   const modeBadge = document.getElementById("route-mode-badge");
@@ -97,6 +98,10 @@
       const mode = chip.getAttribute("data-mode") || "direct";
       const reason = chip.getAttribute("data-reason") || "";
 
+      if (routeResult) {
+        routeResult.classList.add("is-updating");
+        setTimeout(() => routeResult.classList.remove("is-updating"), 180);
+      }
       if (domainLabel) domainLabel.textContent = domain;
       if (reasonLabel) reasonLabel.textContent = reason;
       if (modeBadge) {
@@ -121,17 +126,24 @@
     });
   });
 
-  // 6. Scroll Reveal Fallback for browsers without native CSS view() timeline
-  const supportsViewTimeline =
-    typeof CSS !== "undefined" &&
-    CSS.supports("(animation-timeline: view()) and (animation-range: entry)");
+  // 6. Silky Staggered Spring Scroll-Reveal & Scroll Progress Fallback
   const prefersReducedMotion =
     typeof window !== "undefined" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  if (!supportsViewTimeline && !prefersReducedMotion && "IntersectionObserver" in window) {
-    const revealEls = document.querySelectorAll(".reveal-on-scroll");
-    revealEls.forEach((el) => el.classList.add("reveal-fallback"));
+  const revealEls = document.querySelectorAll(".reveal-on-scroll");
+
+  if (!prefersReducedMotion && "IntersectionObserver" in window && revealEls.length > 0) {
+    // Assign natural stagger within each grid/list parent
+    const parentGroups = new Map();
+    revealEls.forEach((el) => {
+      const parent = el.parentElement || document.body;
+      const idx = parentGroups.get(parent) || 0;
+      el.style.setProperty("--stagger", `${Math.min(idx * 75, 360)}ms`);
+      parentGroups.set(parent, idx + 1);
+    });
+
+    root.classList.add("motion-ready");
 
     const observer = new IntersectionObserver(
       (entries, obs) => {
@@ -142,10 +154,29 @@
           }
         });
       },
-      { threshold: 0.12, rootMargin: "0px 0px -32px 0px" }
+      { threshold: 0.08, rootMargin: "0px 0px -28px 0px" }
     );
 
     revealEls.forEach((el) => observer.observe(el));
+  } else {
+    revealEls.forEach((el) => el.classList.add("is-visible"));
+  }
+
+  // Fallback scroll progress indicator if CSS scroll() timeline is unsupported
+  const scrollBar = document.getElementById("scroll-progress");
+  const supportsScrollTimeline =
+    typeof CSS !== "undefined" && CSS.supports("animation-timeline: scroll()");
+  if (scrollBar && !supportsScrollTimeline && !prefersReducedMotion) {
+    const updateScrollProgress = () => {
+      const maxScroll = Math.max(
+        document.documentElement.scrollHeight - window.innerHeight,
+        1
+      );
+      const ratio = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+      scrollBar.style.transform = `scaleX(${ratio})`;
+    };
+    window.addEventListener("scroll", updateScrollProgress, { passive: true });
+    updateScrollProgress();
   }
 
   // 7. Live GitHub Release Metadata Hydration
