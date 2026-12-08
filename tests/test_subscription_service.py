@@ -78,11 +78,18 @@ class TestSubscriptionService(unittest.TestCase):
         self.assertIn("allowInsecure=1", hy2_link)
         self.assertIn("Votex-Hysteria2-Gaming", hy2_link)
 
-        # Check Hysteria 2 link with pinSHA256
-        cfg_with_pin = dict(self.sample_config, hy_cert_sha256="abcd1234ef567890")
+        # Check Hysteria 2 link with valid 64-char pinSHA256
+        valid_sha = "ab" * 32
+        cfg_with_pin = dict(self.sample_config, hy_cert_sha256=valid_sha)
         b64_with_pin = sub_service.build_base64_subscription(cfg_with_pin)
         links_with_pin = base64.b64decode(b64_with_pin.encode("utf-8")).decode("utf-8").splitlines()
-        self.assertIn("pinSHA256=abcd1234ef567890", links_with_pin[3])
+        self.assertIn(f"pinSHA256={valid_sha}", links_with_pin[3])
+
+        # Malformed pinSHA256 must be ignored so Hysteria2 falls back cleanly to insecure=1
+        cfg_bad_pin = dict(self.sample_config, hy_cert_sha256="short_invalid")
+        b64_bad_pin = sub_service.build_base64_subscription(cfg_bad_pin)
+        links_bad_pin = base64.b64decode(b64_bad_pin.encode("utf-8")).decode("utf-8").splitlines()
+        self.assertNotIn("pinSHA256=", links_bad_pin[3])
 
         # Check 6: Shadowsocks-2022 link
         ss_link = links[4]
@@ -180,7 +187,7 @@ class TestSubscriptionService(unittest.TestCase):
         self.assertTrue(any("bittorrent" in r.get("protocol", []) for r in block_rules))
 
         direct_rules = [r for r in rules if r.get("outboundTag") == "direct"]
-        self.assertTrue(any("geoip:ru" in r.get("ip", []) for r in direct_rules))
+        self.assertTrue(any("192.168.0.0/16" in r.get("ip", []) for r in direct_rules))
         self.assertTrue(any(self.sample_config["server_ip"] in r.get("ip", []) for r in direct_rules))
         self.assertTrue(any("geosite:category-ru" in r.get("domain", []) for r in direct_rules))
 
@@ -272,35 +279,37 @@ class TestSubscriptionHttpServer(unittest.TestCase):
             self.assertIn("dns", data[0])
             self.assertIn("routing", data[0])
 
-    def test_200_happ_user_agent_gets_json_array_with_5_protocols(self):
-        """Verify Happ client receives full 5-protocol JSON array with embedded smart routing and DNS."""
+    def test_200_happ_user_agent_gets_base64_and_native_routing_header(self):
+        """Verify Happ client receives Base64 5-protocol URIs paired with lightweight native routing header."""
         url = f"http://127.0.0.1:{self.port}/sub/{self.token}"
-        req = urllib.request.Request(url, headers={"User-Agent": "Happ/2.4.0 (Windows NT 10.0)"})
+        req = urllib.request.Request(url, headers={"User-Agent": "Happ/2.4.0 (iOS)"})
         with urllib.request.urlopen(req) as resp:
             self.assertEqual(resp.status, 200)
             self.assertEqual(resp.headers.get("Profile-Title"), "Votex")
-            self.assertEqual(resp.headers.get("Content-Type"), "application/json; charset=utf-8")
-            data = json.loads(resp.read().decode("utf-8"))
-            self.assertIsInstance(data, list)
-            self.assertEqual(len(data), 5, f"Expected 5 protocol configs for Happ, got {len(data)}")
-            names = [c["remarks"] for c in data]
-            self.assertEqual(names, [
-                "Votex-Reality-Vision",
-                "Votex-SplitHTTP-AntiDPI",
-                "Votex-Reality-gRPC",
-                "Votex-Hysteria2-Gaming",
-                "Votex-Shadowsocks-2022",
-            ])
-            for c in data:
-                self.assertIn("dns", c)
-                self.assertIn("inbounds", c)
-                self.assertIn("outbounds", c)
-                self.assertIn("routing", c)
-                # Verify smart routing direct rule for Russian sites
-                rules = c["routing"]["rules"]
-                direct_rules = [r for r in rules if r.get("outboundTag") == "direct"]
-                self.assertTrue(any("geoip:ru" in r.get("ip", []) for r in direct_rules))
-                self.assertTrue(any("geosite:category-ru" in r.get("domain", []) for r in direct_rules))
+            self.assertEqual(resp.headers.get("Content-Type"), "text/plain; charset=utf-8")
+            self.assertEqual(resp.headers.get("ping-type"), "proxy")
+            self.assertEqual(resp.headers.get("check-url-via-proxy"), "https://cp.cloudflare.com/generate_204")
+
+            routing_hdr = resp.headers.get("routing", "")
+            self.assertTrue(routing_hdr.startswith("happ://routing/onadd/"), f"Unexpected routing header: {routing_hdr}")
+            routing_json = json.loads(
+                base64.b64decode(routing_hdr.split("happ://routing/onadd/", 1)[1]).decode("utf-8")
+            )
+            self.assertEqual(routing_json["Geoipurl"], "")
+            self.assertEqual(routing_json["Geositeurl"], "")
+            self.assertEqual(routing_json["DomainStrategy"], "AsIs")
+            self.assertIn("domain:ru", routing_json["DirectSites"])
+            self.assertIn(self.config["server_ip"], routing_json["DirectIp"])
+
+            body = resp.read().decode("utf-8")
+            decoded = base64.b64decode(body.encode("utf-8")).decode("utf-8")
+            lines = [l.strip() for l in decoded.splitlines() if l.strip()]
+            self.assertEqual(len(lines), 5, f"Expected 5 protocol links for Happ, got {len(lines)}")
+            self.assertIn("#Votex-Reality-Vision", lines[0])
+            self.assertIn("#Votex-SplitHTTP-AntiDPI", lines[1])
+            self.assertIn("#Votex-Reality-gRPC", lines[2])
+            self.assertIn("#Votex-Hysteria2-Gaming", lines[3])
+            self.assertIn("#Votex-Shadowsocks-2022", lines[4])
 
     def test_200_v2rayn_user_agent_gets_base64_with_5_protocols(self):
         """Verify v2rayN client receives 5 clean protocol links via Base64."""

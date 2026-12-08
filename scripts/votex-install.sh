@@ -273,7 +273,6 @@ select_best_sni() {
     local candidates=(
         "addons.mozilla.org"
         "dl.google.com"
-        "www.microsoft.com"
         "speed.cloudflare.com"
     )
     local best_sni=""
@@ -474,7 +473,6 @@ NoNewPrivileges=true
 ExecStart=/usr/local/bin/xray run -config /usr/local/etc/xray/config.json
 Restart=always
 RestartSec=3s
-StartLimitIntervalSec=0
 RestartPreventExitStatus=23
 LimitNPROC=10000
 LimitNOFILE=1000000
@@ -779,7 +777,6 @@ User=root
 ExecStart=/usr/local/bin/hysteria server --config /etc/hysteria/config.yaml
 Restart=always
 RestartSec=3s
-StartLimitIntervalSec=0
 LimitNOFILE=65535
 OOMScoreAdjust=-500
 
@@ -887,7 +884,9 @@ def build_base64_subscription(cfg: Dict[str, Any]) -> str:
     ss_auth_str = f"2022-blake3-aes-128-gcm:{ss_pass}"
     ss_auth_b64 = base64.urlsafe_b64encode(ss_auth_str.encode("utf-8")).decode("utf-8").rstrip("=")
 
-    pin_param = f"&pinSHA256={cert_sha256}" if cert_sha256 else ""
+    clean_sha = cert_sha256.replace(":", "").strip().lower()
+    has_valid_pin = len(clean_sha) == 64 and all(c in "0123456789abcdef" for c in clean_sha)
+    pin_param = f"&pinSHA256={clean_sha}" if has_valid_pin else ""
 
     links: List[str] = [
         (
@@ -1281,6 +1280,11 @@ def build_json_profile(cfg: Dict[str, Any]) -> Dict[str, Any]:
             {
                 "protocol": "freedom",
                 "tag": "direct",
+                "streamSettings": {
+                    "sockopt": {
+                        "domainStrategy": "UseIPv4",
+                    }
+                },
             },
             {
                 "protocol": "blackhole",
@@ -1304,7 +1308,7 @@ def build_json_profile(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 }
             ],
             "domainMatcher": "hybrid",
-            "domainStrategy": "IPIfNonMatch",
+            "domainStrategy": "AsIs",
             "rules": [
                 {
                     "type": "field",
@@ -1315,11 +1319,6 @@ def build_json_profile(cfg: Dict[str, Any]) -> Dict[str, Any]:
                     "type": "field",
                     "outboundTag": "block",
                     "protocol": ["bittorrent"],
-                },
-                {
-                    "type": "field",
-                    "outboundTag": "block",
-                    "domain": ["geosite:category-ads-all"],
                 },
                 {
                     "type": "field",
@@ -1334,7 +1333,15 @@ def build_json_profile(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 {
                     "type": "field",
                     "outboundTag": "direct",
-                    "ip": [server_ip, "geoip:ru", "geoip:private"],
+                    "ip": [
+                        server_ip,
+                        "10.0.0.0/8",
+                        "172.16.0.0/12",
+                        "192.168.0.0/16",
+                        "169.254.0.0/16",
+                        "127.0.0.0/8",
+                        "77.88.8.8",
+                    ],
                 },
                 {
                     "type": "field",
@@ -1371,40 +1378,52 @@ def build_json_array_subscription(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
         else cert_sha256
     )
 
+    lightweight_ru_domains = [
+        "domain:ru",
+        "domain:su",
+        "domain:xn--p1ai",
+        "domain:ozon.com",
+        "domain:ozonusercontent.com",
+        "domain:ozon.by",
+        "domain:ozon.kz",
+        "domain:wildberries.ru",
+        "domain:paywb.com",
+        "domain:sberbank.com",
+        "domain:sber-bank.by",
+        "domain:sber.pro",
+        "domain:sbercloud.tech",
+        "domain:giga.chat",
+        "domain:tinkoff-group.com",
+        "domain:tbank-online.com",
+        "domain:gazprombank.com",
+        "domain:tochka.com",
+        "domain:emias.info",
+        "domain:yandex.com",
+        "domain:yandex.net",
+        "domain:vk.com",
+        "domain:vk.me",
+        "domain:userapi.com",
+        "domain:aviasales.com",
+        "domain:2gis.com",
+        "domain:okko.tv",
+        "domain:premier.one",
+    ]
+
     common_dns = {
+        "hosts": {
+            "cloudflare-dns.com": ["1.1.1.1"],
+            "dns.google": ["8.8.8.8"],
+            "dns.yandex.ru": ["77.88.8.8"],
+        },
         "queryStrategy": "UseIP",
         "servers": [
             {
-                "address": "77.88.8.8",
-                "domains": [
-                    "geosite:category-ru",
-                    "domain:ozon.ru",
-                    "domain:ozon.com",
-                    "domain:ozonusercontent.com",
-                    "domain:wildberries.ru",
-                    "domain:wb.ru",
-                    "domain:gosuslugi.ru",
-                    "domain:sberbank.ru",
-                    "domain:sber.ru",
-                    "domain:tbank.ru",
-                    "domain:tinkoff.ru",
-                    "domain:kinopoisk.ru",
-                    "domain:yandex.ru",
-                    "domain:ya.ru",
-                    "domain:vk.com",
-                    "domain:mail.ru",
-                    "domain:avito.ru",
-                    "domain:2gis.ru",
-                    "domain:rutube.ru",
-                    "domain:dzen.ru",
-                    "regexp:^(.+\\.)?ru$",
-                    "regexp:^(.+\\.)?su$",
-                    "regexp:^(.+\\.)?xn--p1ai$",
-                ],
+                "address": "https://dns.yandex.ru/dns-query",
+                "domains": lightweight_ru_domains,
                 "skipFallback": True,
             },
-            "1.1.1.1",
-            "8.8.8.8",
+            "https://cloudflare-dns.com/dns-query",
+            "https://dns.google/dns-query",
         ],
     }
 
@@ -1442,7 +1461,7 @@ def build_json_array_subscription(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
 
     common_routing = {
         "domainMatcher": "hybrid",
-        "domainStrategy": "IPIfNonMatch",
+        "domainStrategy": "AsIs",
         "rules": [
             {
                 "type": "field",
@@ -1452,59 +1471,17 @@ def build_json_array_subscription(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
             {
                 "type": "field",
                 "outboundTag": "direct",
-                "domain": [
-                    "geosite:category-ru",
-                    "domain:ozon.ru",
-                    "domain:ozon.com",
-                    "domain:ozonusercontent.com",
-                    "domain:wildberries.ru",
-                    "domain:wb.ru",
-                    "domain:gosuslugi.ru",
-                    "domain:sberbank.ru",
-                    "domain:sber.ru",
-                    "domain:tbank.ru",
-                    "domain:tinkoff.ru",
-                    "domain:kinopoisk.ru",
-                    "domain:yandex.ru",
-                    "domain:ya.ru",
-                    "domain:vk.com",
-                    "domain:mail.ru",
-                    "domain:avito.ru",
-                    "domain:2gis.ru",
-                    "domain:rutube.ru",
-                    "domain:dzen.ru",
-                    "domain:cbr.ru",
-                    "domain:vtb.ru",
-                    "domain:alfabank.ru",
-                    "domain:gazprombank.ru",
-                    "domain:domclick.ru",
-                    "domain:hh.ru",
-                    "domain:dns-shop.ru",
-                    "domain:mvideo.ru",
-                    "domain:eldorado.ru",
-                    "domain:citilink.ru",
-                    "domain:samokat.ru",
-                    "domain:kion.ru",
-                    "domain:okko.tv",
-                    "domain:ivi.ru",
-                    "domain:premier.one",
-                    "domain:matchtv.ru",
-                    "domain:rbc.ru",
-                    "domain:lenta.ru",
-                    "domain:ria.ru",
-                    "domain:tass.ru",
-                    "domain:kp.ru",
-                    "regexp:^(.+\\.)?ru$",
-                    "regexp:^(.+\\.)?su$",
-                    "regexp:^(.+\\.)?xn--p1ai$",
-                ],
+                "domain": lightweight_ru_domains,
             },
             {
                 "type": "field",
                 "outboundTag": "direct",
                 "ip": [
-                    "geoip:ru",
-                    "geoip:private",
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                    "192.168.0.0/16",
+                    "169.254.0.0/16",
+                    "127.0.0.0/8",
                     "77.88.8.8",
                     server_ip,
                 ],
@@ -1520,8 +1497,10 @@ def build_json_array_subscription(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
     direct_outbound = {
         "protocol": "freedom",
         "tag": "direct",
-        "settings": {
-            "domainStrategy": "UseIPv4",
+        "streamSettings": {
+            "sockopt": {
+                "domainStrategy": "UseIPv4",
+            },
         },
     }
 
@@ -1850,20 +1829,17 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
                     self.wfile.write(b"Not Found")
                 return
 
-            user_agent = self.headers.get("User-Agent", "").lower()
             format_param = query.get("format", [""])[0].lower()
-            accept_header = self.headers.get("Accept", "").lower()
 
-            # Serve Base64 only if explicitly requested (?format=b64 or /sub/b64) or for legacy v2rayN
-            is_b64 = (
-                format_param in ("b64", "base64")
-                or clean_path.endswith("/b64")
-                or "v2rayn" in user_agent
-            )
+            # Default to standard Base64 URI links paired with Happ native routing header
+            # unless JSON array is explicitly requested (?format=json or /json).
+            # This prevents Happ iOS 50MB Jetsam OOM crashes and port 10808/10809 collisions.
+            is_json = format_param in ("json", "raw") or clean_path.endswith("/json")
 
-            if is_b64:
+            if not is_json:
                 b64_content = build_base64_subscription(cfg)
                 response_bytes = b64_content.encode("utf-8")
+                happ_routing = build_happ_routing_header(cfg)
 
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -1874,6 +1850,10 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
                     "Subscription-Userinfo",
                     "upload=0; download=0; total=0; expire=0",
                 )
+                self.send_header("routing", happ_routing)
+                self.send_header("ping-type", "proxy")
+                self.send_header("check-url-via-proxy", "https://cp.cloudflare.com/generate_204")
+                self.send_header("subscription-ping-onopen-enabled", "1")
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.send_header("Access-Control-Expose-Headers", "*")
                 self.send_header("Content-Length", str(len(response_bytes)))
@@ -1881,8 +1861,6 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
                 if not head_only:
                     self.wfile.write(response_bytes)
             else:
-                # Default for Happ, sing-box, browsers:
-                # Return the 5-protocol JSON array with embedded smart routing and DNS
                 configs_array = build_json_array_subscription(cfg)
                 response_bytes = json.dumps(configs_array, indent=2, ensure_ascii=False).encode("utf-8")
 
@@ -1914,6 +1892,87 @@ class VotexSubHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         """Suppress default stdout access logs for stealth."""
         return
+
+
+def build_happ_routing_header(cfg: Dict[str, Any]) -> str:
+    """
+    Build Happ native routing deeplink header (happ://routing/onadd/<base64>).
+    Uses lightweight explicit rules and empty geofile URLs to prevent
+    the 3-minute GitHub download timeout and 50MB iOS NEPacketTunnelProvider OOM crashes.
+    """
+    server_ip = cfg.get("server_ip", "127.0.0.1")
+    routing_profile = {
+        "Name": "Votex Smart",
+        "GlobalProxy": "true",
+        "RemoteDNSType": "DoH",
+        "RemoteDNSDomain": "https://cloudflare-dns.com/dns-query",
+        "RemoteDNSIP": "1.1.1.1",
+        "DomesticDNSType": "DoH",
+        "DomesticDNSDomain": "https://dns.yandex.ru/dns-query",
+        "DomesticDNSIP": "77.88.8.8",
+        "Geoipurl": "",
+        "Geositeurl": "",
+        "DnsHosts": {
+            "cloudflare-dns.com": "1.1.1.1",
+            "dns.google": "8.8.8.8",
+            "dns.yandex.ru": "77.88.8.8",
+        },
+        "DirectSites": [
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:ozon.com",
+            "domain:ozonusercontent.com",
+            "domain:ozon.by",
+            "domain:ozon.kz",
+            "domain:paywb.com",
+            "domain:sberbank.com",
+            "domain:sber-bank.by",
+            "domain:sber.pro",
+            "domain:sbercloud.tech",
+            "domain:giga.chat",
+            "domain:tinkoff-group.com",
+            "domain:tbank-online.com",
+            "domain:gazprombank.com",
+            "domain:tochka.com",
+            "domain:emias.info",
+            "domain:yandex.com",
+            "domain:yandex.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:aviasales.com",
+            "domain:2gis.com",
+            "domain:okko.tv",
+            "domain:premier.one",
+        ],
+        "DirectIp": [
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+            "169.254.0.0/16",
+            "127.0.0.0/8",
+            "224.0.0.0/4",
+            "255.255.255.255",
+            server_ip,
+        ],
+        "ProxySites": [],
+        "ProxyIp": [],
+        "BlockSites": [
+            "domain:mask.icloud.com",
+            "domain:mask-h2.icloud.com",
+            "domain:mask-api.icloud.com",
+            "domain:dns.apple.com",
+            "domain:doh.dns.apple.com",
+        ],
+        "BlockIp": [],
+        "DomainStrategy": "AsIs",
+        "FakeDNS": "false",
+    }
+    encoded = base64.b64encode(
+        json.dumps(routing_profile, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).decode("utf-8")
+    return f"happ://routing/onadd/{encoded}"
 
 
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -1950,7 +2009,6 @@ def run_server(config_path: str = DEFAULT_CONFIG_PATH) -> None:
 if __name__ == "__main__":
     cfg_file = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_CONFIG_PATH
     run_server(cfg_file)
-
 PYEOF
 chmod +x /etc/votex/sub-service.py
 
@@ -1967,7 +2025,6 @@ User=root
 ExecStart=/usr/bin/python3 /etc/votex/sub-service.py /etc/votex/config.json
 Restart=always
 RestartSec=3s
-StartLimitIntervalSec=0
 LimitNOFILE=65535
 OOMScoreAdjust=-500
 

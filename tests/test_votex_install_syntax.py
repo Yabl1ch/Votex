@@ -177,13 +177,13 @@ class TestVotexInstallScript(unittest.TestCase):
         # Candidate pool checks
         self.assertIn('"addons.mozilla.org"', self.script_content)
         self.assertIn('"dl.google.com"', self.script_content)
-        self.assertIn('"www.microsoft.com"', self.script_content)
         self.assertIn('"speed.cloudflare.com"', self.script_content)
 
-        # Forbidden Apple domains in SNI candidates
+        # Forbidden/warned domains in SNI candidates
         sni_section = self.script_content[
             self.script_content.find("select_best_sni()") : self.script_content.find("REALITY_SNI=")
         ]
+        self.assertNotIn("www.microsoft.com", sni_section)
         self.assertNotIn("gateway.icloud.com", sni_section)
         self.assertNotIn("mask.icloud.com", sni_section)
         self.assertNotIn("www.apple.com", sni_section)
